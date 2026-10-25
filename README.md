@@ -4,7 +4,7 @@
 
 **中文** | [English](README_EN.md)
 
-统一 OpenAI 兼容入口（VIP:9000），SSH 纳管异构推理机集群：评分调度 + 会话保持 + 故障迁移，控制台（:8080）全节点可部署，气隙 tar 交付。
+统一 OpenAI 兼容入口（VIP:9000），SSH 纳管异构推理机集群：评分调度 + 会话保持 + 故障迁移 + 多机 TP 并行（Ray + vLLM），控制台（:8080）全节点可部署，气隙 tar 交付。
 
 ## 组件
 
@@ -63,4 +63,4 @@ cd console/backend && pytest tests  # 12
 
 ## 尚未实现（P3）
 
-- N 主一备 VIP 漂移（Keepalived）、多机并行 Ray、HA 控制台
+- N 主一备 VIP 漂移（Keepalived）、HA 控制台
