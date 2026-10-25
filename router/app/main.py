@@ -295,7 +295,10 @@ async def _bridge_content(model: str, prompt: str, b64: str, base_url: str) -> s
     d = _pl.Path(os.getenv("IMG_CACHE_DIR") or os.path.join(settings.data_dir, "imgcache"))
     d.mkdir(parents=True, exist_ok=True)
     (d / f"{img_id}.png").write_bytes(_b64.b64decode(b64))
-    return f"![{prompt[:60]}]({base_url}/v1/images/files/{img_id}.png)"
+    # 文字行保底：前端不渲染 markdown 图时至少可见生成事实与直链（workbuddy 实测会吞图）
+    return (f"已生成图片（{prompt[:40]}）：\n\n"
+            f"![{prompt[:60]}]({base_url}/v1/images/files/{img_id}.png)\n\n"
+            f"直链：{base_url}/v1/images/files/{img_id}.png")
 
 
 @app.get("/v1/images/files/{img_id}.png")
