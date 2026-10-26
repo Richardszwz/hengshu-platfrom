@@ -72,6 +72,16 @@
             </div>
           </div>
         </div>
+        <!-- 集群事件流（与 QPS 同行同尺寸；最新在上） -->
+        <div class="panel corner ev-col">
+          <div class="p-title">集群事件流 <span class="sub">EVENT SYSTEM · 最新在上</span></div>
+          <div ref="elEv" class="ev-box">
+            <div v-for="(e, i) in events" :key="i" class="ev-line">
+              <span class="t">{{ e.time }}</span><span class="lv" :class="e.level">{{ e.level }}</span><span class="m">{{ e.text }}</span>
+            </div>
+            <div v-if="!events.length" style="color:#4a6a80;font-size:11px">暂无事件</div>
+          </div>
+        </div>
       </div>
 
       <!-- 图区 B：TTFT / 模型吞吐 / 会话分布（三等列） -->
@@ -150,19 +160,6 @@
       </div>
 
     </div><!-- /dash-main -->
-
-    <!-- 右侧独占列：集群事件流（最新在上） -->
-    <div class="dash-side">
-      <div class="panel corner ev-col">
-        <div class="p-title">集群事件流 <span class="sub">EVENT SYSTEM · 最新在上</span></div>
-        <div ref="elEv" class="ev-box">
-          <div v-for="(e, i) in events" :key="i" class="ev-line">
-            <span class="t">{{ e.time }}</span><span class="lv" :class="e.level">{{ e.level }}</span><span class="m">{{ e.text }}</span>
-          </div>
-          <div v-if="!events.length" style="color:#4a6a80;font-size:11px">暂无事件</div>
-        </div>
-      </div>
-    </div>
     </div><!-- /dash-wrap -->
 
     <!-- 节点详情抽屉 -->
@@ -588,7 +585,7 @@ onUnmounted(() => {
 .corner::after { bottom: -1px; right: -1px; border-bottom: 2px solid var(--cyan); border-right: 2px solid var(--cyan); }
 
 /* ---------- 图表区 ---------- */
-.grid-a { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 12px; }  /* 水位 1/3 宽，与图区B三等列同宽 */
+.grid-a { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }  /* QPS / 水位 / 事件流 三等列同尺寸 */
 /* 水位仪表：ECharts 只画环；数值图例放在图下方（普通文档流，永不重叠） */
 .gauge-wrap { position: relative; }
 .gauge-legend {
@@ -655,21 +652,14 @@ onUnmounted(() => {
 .node-detail { margin-top: 8px; }
 .grid-c { display: grid; grid-template-columns: 1fr; gap: 12px; }  /* 事件流拉满整行 */
 
-/* ---------- 布局：主区 + 右侧事件流独占列 ---------- */
-.dash-wrap { display: flex; gap: 12px; align-items: stretch; }  /* 右列与主区同高（底部拉齐） */
-.dash-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 12px; }
+/* ---------- 布局：主区单列流（事件流已并入 grid-a 第三列） ---------- */
+.dash-wrap { display: block; }
+.dash-main { display: flex; flex-direction: column; gap: 12px; }
 .dash-main > * { margin: 0; }
-.dash-side { flex: 0 0 360px; width: 360px; max-width: 360px; min-width: 0; display: flex; }
-/* 事件列：fixed 锁定视口右侧（如左侧目录）——主区任意滚动都钉住；
-   .dash-side 保留 360px 占位维持主区宽度，ev-col 脱离文档流不占位 */
-.ev-col { position: fixed; top: 12px; right: 16px; width: 360px; height: calc(100vh - 24px);
-  z-index: 30; display: flex; flex-direction: column; }
-.ev-col .ev-box { flex: 1; min-height: 0; height: auto; overflow: auto; }  /* 纵横双向滚动：长日志横向划 */
+/* 事件列：grid-a 流内成员，与 QPS/水位同尺寸；高度随面板（p-title + ev-box 撑满） */
+.ev-col { display: flex; flex-direction: column; min-height: 220px; }
+.ev-col .ev-box { flex: 1; min-height: 0; max-height: 230px; overflow: auto; }  /* 纵横双向滚动：长日志横向划 */
 .ev-col .ev-line .m { overflow: visible; text-overflow: clip; }  /* 不截断，靠横滚看全 */
-/* 窄屏（<1100px）退回文档流：fixed 右列会压住主区内容 */
-@media (max-width: 1100px) {
-  .ev-col { position: static; width: auto; height: auto; max-height: 480px; }
-}
 
 /* ---------- 集群事件流 ---------- */
 .evts { max-height: 230px; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; }
