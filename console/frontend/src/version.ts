@@ -4,7 +4,7 @@
 import { ref } from 'vue'
 import { api } from './api/client'
 
-export const UI_VERSION_FALLBACK = '1.1.0'
+export const UI_VERSION_FALLBACK = '1.2.0'
 
 const uiVersion = ref(UI_VERSION_FALLBACK)
 let loaded = false
