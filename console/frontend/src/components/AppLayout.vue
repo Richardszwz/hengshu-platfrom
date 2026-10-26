@@ -16,7 +16,7 @@
       </nav>
       <div class="side-foot">
         <div class="avatar">{{ (auth.username || 'A')[0].toUpperCase() }}</div>
-        <div><b>{{ auth.username || 'admin' }}</b><small>控制台账户 · v0.1.0</small></div>
+        <div><b>{{ auth.username || 'admin' }}</b><small>控制台账户 · v{{ uiVersion }}</small></div>
         <button class="logout-btn" @click="logout">退出</button>
       </div>
     </aside>
@@ -41,6 +41,7 @@
 import { onMounted, onUnmounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useAuthStore } from '../stores/auth'
+import { uiVersion, loadUiVersion } from '../version'
 
 defineProps<{ crumbPrefix: string; crumbTitle: string; degraded?: boolean }>()
 
@@ -58,7 +59,7 @@ function logout() {
   router.push('/login')
 }
 
-onMounted(() => { tick(); clockTimer = window.setInterval(tick, 1000) })
+onMounted(() => { tick(); clockTimer = window.setInterval(tick, 1000); loadUiVersion() })
 onUnmounted(() => clearInterval(clockTimer))
 </script>
 
