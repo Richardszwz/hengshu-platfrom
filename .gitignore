@@ -36,3 +36,6 @@ scripts/dev_keys/
 
 # Office 锁文件
 ~$*
+
+# 桥接图片暂存（点开头目录）
+**/.data/
