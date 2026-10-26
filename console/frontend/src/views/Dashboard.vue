@@ -660,11 +660,16 @@ onUnmounted(() => {
 .dash-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 12px; }
 .dash-main > * { margin: 0; }
 .dash-side { flex: 0 0 360px; width: 360px; max-width: 360px; min-width: 0; display: flex; }
-/* 事件列：主区短时随主区拉齐；主区超长时吸附视口顶、高度封顶（不超过分辨率） */
-.ev-col { flex: 1; min-width: 0; min-height: 400px; max-height: calc(100vh - 110px);
-  display: flex; flex-direction: column; position: sticky; top: 12px; align-self: flex-start; }
+/* 事件列：fixed 锁定视口右侧（如左侧目录）——主区任意滚动都钉住；
+   .dash-side 保留 360px 占位维持主区宽度，ev-col 脱离文档流不占位 */
+.ev-col { position: fixed; top: 12px; right: 16px; width: 360px; height: calc(100vh - 24px);
+  z-index: 30; display: flex; flex-direction: column; }
 .ev-col .ev-box { flex: 1; min-height: 0; height: auto; overflow: auto; }  /* 纵横双向滚动：长日志横向划 */
 .ev-col .ev-line .m { overflow: visible; text-overflow: clip; }  /* 不截断，靠横滚看全 */
+/* 窄屏（<1100px）退回文档流：fixed 右列会压住主区内容 */
+@media (max-width: 1100px) {
+  .ev-col { position: static; width: auto; height: auto; max-height: 480px; }
+}
 
 /* ---------- 集群事件流 ---------- */
 .evts { max-height: 230px; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; }
