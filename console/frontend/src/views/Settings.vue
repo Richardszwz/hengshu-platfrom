@@ -4,7 +4,7 @@
     <div class="panel">
       <div class="p-head"><h3>运行信息</h3><span class="sub">部署级参数由环境变量决定，此处只读展示</span></div>
       <div class="info-grid" v-if="info">
-        <div class="info-item"><span class="k">平台版本</span><span class="v mono">衡枢 HENGSHU v{{ info.platform_version }}</span></div>
+        <div class="info-item"><span class="k">平台版本</span><span class="v mono">博菡衡枢 HENGSHU v{{ info.platform_version }}</span></div>
         <div class="info-item"><span class="k">Router 端口</span><span class="v mono">:{{ info.router_port }}</span></div>
         <div class="info-item"><span class="k">Router 管理员 Key</span>
           <span class="v" :class="info.router_api_key_set ? 'ok' : 'warn'">{{ info.router_api_key_set ? '已配置' : '未配置（ROUTER_API_KEY）' }}</span></div>
@@ -228,6 +228,15 @@
           <option :value="30000">30 秒</option>
         </select>
         <span class="dim" style="align-self:center;font-size:11px">下次进入驾驶舱生效</span>
+      </div>
+    </div>
+
+    <!-- 版权信息（页底） -->
+    <div class="copyright-bar">
+      <img src="/logo.png" alt="博菡" class="copyright-logo" />
+      <div>
+        <b>博菡衡枢 HENGSHU</b> <span class="dim">万流归一 · 衡以分之</span><br/>
+        <span class="dim">© 苏州市博菡信息科技有限公司 版权所有 · 版本 v{{ info?.platform_version || '1.1.0' }}</span>
       </div>
     </div>
   </AppLayout>
@@ -495,6 +504,8 @@ onMounted(async () => {
 
 <style scoped>
 .panel { background: var(--card); border: 1px solid var(--border); border-radius: 8px; margin-bottom: 14px; }
+.copyright-bar { display: flex; align-items: center; gap: 12px; justify-content: center; padding: 18px 0 10px; font-size: 12px; }
+.copyright-logo { height: 30px; width: auto; border-radius: 5px; background: #fff; padding: 2px 5px; }
 .p-head { padding: 12px 14px; border-bottom: 1px solid var(--line); }
 .p-head h3 { margin: 0; font-size: 14px; color: var(--cyan); letter-spacing: 1px; }
 .p-head .sub { font-size: 11px; color: var(--txt-dim); margin-left: 8px; }
