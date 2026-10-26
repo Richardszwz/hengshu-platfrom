@@ -71,9 +71,9 @@ onUnmounted(() => clearInterval(clockTimer))
   display: flex; flex-direction: column; padding: 14px 0;
   clip-path: polygon(0 0, 100% 0, 100% calc(100% - 14px), calc(100% - 14px) 100%, 0 100%);
 }
-.logo { display: flex; gap: 10px; align-items: center; padding: 4px 16px 16px; border-bottom: 1px solid var(--line); }
-/* 公司 Logo（白底横版 → 深色主题下白底圆角小卡片） */
-.logo-img { height: 36px; width: auto; flex: none; border-radius: 6px; background: #fff; padding: 3px 6px; }
+.logo { display: flex; flex-direction: column; gap: 8px; align-items: center; text-align: center; padding: 8px 16px 16px; border-bottom: 1px solid var(--line); }
+/* 公司 Logo（白底横版 → 深色主题下白底圆角小卡片；纵向：图在上文字在下） */
+.logo-img { height: 44px; width: auto; border-radius: 6px; background: #fff; padding: 4px 8px; }
 .logo b { font-size: 16px; letter-spacing: 1px; display: block; }
 .logo small { color: var(--txt-dim); font-size: 9px; letter-spacing: 2px; }
 

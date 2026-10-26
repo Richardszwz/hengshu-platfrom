@@ -57,8 +57,8 @@ async function doLogin() {
   position: relative; z-index: 1;
 }
 .login-panel { width: 360px; padding: 28px 30px; }
-.login-panel .logo { border-bottom: none; padding: 0 0 6px; justify-content: center; }
-.login-panel .logo-img { height: 44px; }
+.login-panel .logo { border-bottom: none; padding: 0 0 6px; }
+.login-panel .logo-img { height: 52px; }
 .login-copy { margin: 14px 0 0; text-align: center; font-size: 10px; color: var(--txt-faint); letter-spacing: 1px; }
 .login-slogan {
   text-align: center; color: var(--txt-dim); font-size: 12px; letter-spacing: 6px;
