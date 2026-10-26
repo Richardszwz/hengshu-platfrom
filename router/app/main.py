@@ -451,7 +451,9 @@ async def chat(req: ChatReq, request: Request,
         model = candidates[0].model if model in ("", "auto", "*") else model
 
     bound = await sessions.get_binding(sid)
-    bound_id = bound[1] if bound and bound[0] == model else None
+    # 粘性校验：绑定写的是真实落点模型（auto 接入也会绑定具体模型）——
+    # 指定模型须精确相等；auto/* 视为「跟随既有绑定」（粘性不因 auto 失效）
+    bound_id = bound[1] if bound and (bound[0] == model or model in ("", "auto", "*")) else None
     if bound_id and all(i.inst_id != bound_id for i in candidates):
         bound_id = None                       # 原实例已死 → 迁移
 
@@ -488,7 +490,7 @@ async def chat(req: ChatReq, request: Request,
         payload["model"] = inst.served_model or inst.model
         try:
             resp = await _proxy(inst, payload, req.stream)
-            await sessions.bind(sid, model, inst.inst_id)
+            await sessions.bind(sid, inst.model, inst.inst_id)  # 写真实落点模型（会话分布按真实模型聚合，不再显示 auto）
             await sessions.append_history(sid, req.messages)
             if phash:  # 亲和回写（30min TTL，随流量滚动）
                 await redis().setex(f"hs:affinity:{phash}", 1800, inst.inst_id)
