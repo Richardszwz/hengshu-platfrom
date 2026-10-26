@@ -131,6 +131,21 @@ def _served_model(inst: dict) -> str:
     return m.group(1) if m else inst.get("model", "")
 
 
+def _detect_framework(req) -> str:
+    """按启动命令/服务类型推断框架标签（展示用，不影响行为）。"""
+    cmd = (getattr(req, "start_cmd", "") or "").lower()
+    kind = getattr(req, "kind", "")
+    if "vllm" in cmd:
+        return "vllm"
+    if "hs-extra/server.py" in cmd or kind == "image":
+        return "diffusers"
+    if "llama-server" in cmd or "llama.cpp" in cmd or "llama_cpp" in cmd:
+        return "llama.cpp"
+    if "ollama" in cmd:
+        return "ollama"
+    return "custom"
+
+
 async def _inst_status(name: str, iid: str) -> str:
     """实例状态三态：running / stopped / crashing（重启循环）。
     转变为 crashing 时抓日志尾部打事件（前台节点系统日志可见）。"""
@@ -174,7 +189,7 @@ async def _start_bg(req: StartRequest) -> None:
         result = await ctl.start(req)
         inst = next((x for x in INSTANCES if x["model"] == req.name), None)
         spec = {"model": req.name,
-                "framework": "vllm" if "vllm" in req.start_cmd.lower() else "custom",
+                "framework": _detect_framework(req),
                 "port": req.port, "image": req.image, "start_cmd": req.start_cmd,
                 "workdir": req.workdir, "env": req.env, "tier": req.tier,
                 "kind": req.kind, "health_path": req.health_path}
