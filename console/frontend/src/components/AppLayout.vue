@@ -2,8 +2,8 @@
   <div class="app">
     <aside class="side">
       <div class="logo">
-        <div class="logo-mark"></div>
-        <div><b>衡枢<span style="color:var(--cyan);font-size:12px;letter-spacing:1px"> HENGSHU</span></b><small>GPU CLUSTER LB</small></div>
+        <img src="/logo.png" alt="博菡衡枢" class="logo-img" />
+        <div><b>博菡衡枢<span style="color:var(--cyan);font-size:12px;letter-spacing:1px"> HENGSHU</span></b><small>GPU CLUSTER LB · 博菡信息科技</small></div>
       </div>
       <nav class="nav">
         <router-link to="/" :class="{ on: route.name === 'dashboard' }"><span class="ico"></span>概览驾驶舱</router-link>
@@ -72,15 +72,8 @@ onUnmounted(() => clearInterval(clockTimer))
   clip-path: polygon(0 0, 100% 0, 100% calc(100% - 14px), calc(100% - 14px) 100%, 0 100%);
 }
 .logo { display: flex; gap: 10px; align-items: center; padding: 4px 16px 16px; border-bottom: 1px solid var(--line); }
-.logo-mark {
-  width: 34px; height: 34px; flex: none; position: relative;
-  border: 1px solid var(--cyan); transform: rotate(45deg);
-  background: linear-gradient(135deg, rgba(0,200,255,.25), transparent);
-  box-shadow: 0 0 12px rgba(0,200,255,.35);
-}
-.logo-mark::after {
-  content: ''; position: absolute; inset: 6px; border: 1px solid rgba(0,200,255,.6);
-}
+/* 公司 Logo（白底横版 → 深色主题下白底圆角小卡片） */
+.logo-img { height: 36px; width: auto; flex: none; border-radius: 6px; background: #fff; padding: 3px 6px; }
 .logo b { font-size: 16px; letter-spacing: 1px; display: block; }
 .logo small { color: var(--txt-dim); font-size: 9px; letter-spacing: 2px; }
 

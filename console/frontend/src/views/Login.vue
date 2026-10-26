@@ -2,8 +2,8 @@
   <div class="login-wrap">
     <div class="panel corner login-panel">
       <div class="logo">
-        <div class="logo-mark"></div>
-        <div><b>衡枢<span style="color:var(--cyan);font-size:12px;letter-spacing:1px"> HENGSHU</span></b><small>GPU CLUSTER LB</small></div>
+        <img src="/logo.png" alt="博菡衡枢" class="logo-img" />
+        <div><b>博菡衡枢<span style="color:var(--cyan);font-size:12px;letter-spacing:1px"> HENGSHU</span></b><small>GPU CLUSTER LB · 博菡信息科技</small></div>
       </div>
       <p class="login-slogan">万流归一 · 衡以分之</p>
       <input v-model="username" class="hs-input" placeholder="用户名" autocomplete="username" />
@@ -11,6 +11,7 @@
              autocomplete="current-password" @keyup.enter="doLogin" />
       <button class="hs-btn" :disabled="loading" @click="doLogin">{{ loading ? '验证中…' : '登 录' }}</button>
       <div v-if="error" class="login-err">{{ error }}</div>
+      <p class="login-copy">© 苏州市博菡信息科技有限公司 · 博菡衡枢 HENGSHU</p>
     </div>
   </div>
 </template>
@@ -57,6 +58,8 @@ async function doLogin() {
 }
 .login-panel { width: 360px; padding: 28px 30px; }
 .login-panel .logo { border-bottom: none; padding: 0 0 6px; justify-content: center; }
+.login-panel .logo-img { height: 44px; }
+.login-copy { margin: 14px 0 0; text-align: center; font-size: 10px; color: var(--txt-faint); letter-spacing: 1px; }
 .login-slogan {
   text-align: center; color: var(--txt-dim); font-size: 12px; letter-spacing: 6px;
   margin: 4px 0 22px;
