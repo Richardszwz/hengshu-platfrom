@@ -73,6 +73,10 @@
             <option value="medium">medium</option>
             <option value="strong">strong（强模型）</option>
           </select>
+          <select v-model="hse.logic" class="inp sm" title="条件组合逻辑：任一命中=关键词或语义等任一条件命中即路由（灵活）；全部命中=所有条件同时满足才路由（严格）">
+            <option value="or">任一命中</option>
+            <option value="and">全部命中</option>
+          </select>
           <button class="btn btn-cyan" type="submit">添加</button>
         </div>
         <!-- PRO：语义条件（例句 KNN，bge-m3 本地 embedding；部署在 系统设置 → 语义引擎） -->
@@ -159,7 +163,7 @@ const hse = reactive({
   keywords: '', scope: 'last_user',
   ctxMin: '' as any, ctxMax: '' as any,
   codeBlock: '', lang: '', model: '', tier: '',
-  examples: '', threshold: '' as any, shadow: false, judgeQ: ''
+  examples: '', threshold: '' as any, shadow: false, judgeQ: '', logic: 'or'
 })
 
 /* ---------- 引擎配置（PRO）已移至系统设置页 ---------- */
@@ -185,6 +189,7 @@ async function semanticGateLoad() {
 function condText(w: any): string {
   const parts: string[] = []
   if (w?.keywords?.length) parts.push(`关键字[${w.keywords.join('/')}]${w.keyword_scope === 'all' ? '·全文' : ''}`)
+  if (w?.logic === 'or') parts.push('任一命中')
   if (w?.ctx_min != null) parts.push(`ctx≥${w.ctx_min}`)
   if (w?.ctx_max != null) parts.push(`ctx≤${w.ctx_max}`)
   if (w?.has_code_block === true) parts.push('含代码块')
@@ -229,6 +234,7 @@ async function setModelcfg(m: string, key: 'cost' | 'threshold', e: Event) {
 async function hseAdd() {
   hseError.value = ''
   const when: any = {}
+  if (hse.logic === 'or') when.logic = 'or'   // 组合逻辑（and 为引擎默认不落库）
   const kws = hse.keywords.split(/[,，]/).map((s: string) => s.trim()).filter(Boolean)
   if (kws.length) { when.keywords = kws; when.keyword_scope = hse.scope }
   if (hse.ctxMin !== '' && hse.ctxMin != null) when.ctx_min = Number(hse.ctxMin)

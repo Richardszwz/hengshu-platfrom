@@ -156,21 +156,30 @@ class Engine:
             if not rule.get("enabled", True):
                 continue
             when = rule.get("when") or {}
-            # 能力位检查：规则用到的信号须全部授权
+            # 能力位检查：规则用到的信号须全部授权（logic 是组合键不是信号）
             need = {SIGNAL_CAPS[k] for k in when if k in SIGNAL_CAPS}
             if not need.issubset(set(caps)):
                 skipped.append(rule.get("name") or rule.get("id", "?"))
                 continue
+            # 条件组合逻辑：and（默认，全部条件须过）| or（任一配置的信号命中即中——
+            # 「关键词太死板、语义来兜底」场景，如生图规则 keywords+semantic 任一命中）
+            logic = (when.get("logic") or "and").lower()
             fired: list[str] = []
-            ok = True
+            ok = logic != "or"          # and 初始 True；or 初始 False 待任一信号翻真
             for _sig_name, ev in EVALUATORS.items():
                 passed, note = ev(when, ctx)
-                if not passed:
-                    ok = False
-                    break
-                if note:
-                    fired.append(note)
-            if not ok:
+                if logic == "or":
+                    if passed and note:        # 该信号配置了且通过
+                        fired.append(note)
+                        ok = True
+                else:
+                    if not passed:
+                        ok = False
+                        break
+                    if note:
+                        fired.append(note)
+            # and 模式未过 → 下一条；or 模式暂不定案（语义还没算）
+            if logic != "or" and not ok:
                 continue
             # 语义条件（PRO）：异步求值，embedding 不可用则规则跳过
             score: float | None = None
@@ -185,9 +194,15 @@ class Engine:
                     skipped.append(f"{rule.get('name')}(embed_down)")
                     continue
                 if score < thr:
-                    continue
-                conf = round(score, 4)
-                fired.append(f"sem:{conf:.2f}>={thr:.2f}")
+                    if logic != "or":
+                        continue        # and：语义不过整规则不过
+                    # or：语义不过只失去这一路，前面信号命中仍算
+                else:
+                    conf = round(score, 4)
+                    fired.append(f"sem:{conf:.2f}>={thr:.2f}")
+                    ok = True
+            if logic == "or" and not ok:
+                continue                # or：没有任何一路命中 → 下一条
             # 裁判条件（ENT）：最贵的信号放最后；裁判不可用/回答不清 → 规则跳过
             jcfg = when.get("judge")
             if jcfg is not None:
@@ -198,9 +213,14 @@ class Engine:
                     skipped.append(f"{rule.get('name')}({raw})")
                     continue
                 if not verdict:
-                    continue
-                conf = max(conf, 0.85)
-                fired.append("judge:YES")
+                    if logic != "or":
+                        continue
+                else:
+                    conf = max(conf, 0.85)
+                    fired.append("judge:YES")
+                    ok = True
+            if logic == "or" and not ok:
+                continue
             action = rule.get("action") or {}
             prio = int(rule.get("priority", 0))
             target = action.get("model") or action.get("tier") or ""

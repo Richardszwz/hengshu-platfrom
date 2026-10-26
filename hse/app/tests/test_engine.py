@@ -83,6 +83,24 @@ class TestEngine:
         out = _run(e.decide(ctx(), ["keyword"]))
         assert out["matched_rule"] is None and out["decision"]["model"] is None
 
+    def test_or_logic_any_signal_hits(self):
+        """or 组合：keywords+ctx 任一命中即中（and 模式须全过）。"""
+        both = {"keywords": ["画"], "ctx_min": 99999, "logic": "or"}
+        e = self._engine([self._rule("or-rule", 10, both, "M-img")])
+        # keywords 命中（ctx 不满足）→ or 命中
+        out = _run(e.decide(ctx("帮我画只猫"), ["keyword", "context"]))
+        assert out["decision"]["model"] == "M-img"
+        # 都不满足 → 不中
+        out2 = _run(e.decide(ctx("今天天气如何"), ["keyword", "context"]))
+        assert out2["decision"]["model"] is None
+
+    def test_and_logic_requires_all(self):
+        """and（默认）：一个不过整规则不过（回归保护）。"""
+        both = {"keywords": ["画"], "ctx_min": 99999}
+        e = self._engine([self._rule("and-rule", 10, both, "M-img")])
+        out = _run(e.decide(ctx("帮我画只猫"), ["keyword", "context"]))
+        assert out["decision"]["model"] is None   # ctx_min 不满足 → 不中
+
     def test_unlicensed_signal_skips_rule(self):
         e = self._engine([
             self._rule("需context", 100, {"keywords": ["python"], "ctx_min": 10}, "M1"),
