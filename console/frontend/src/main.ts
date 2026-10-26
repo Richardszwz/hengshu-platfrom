@@ -3,6 +3,8 @@ import { createPinia } from 'pinia'
 import App from './App.vue'
 import router from './router'
 import './theme/dark.css'
+import './theme/light.css'
+import './theme'   // 主题初始化（localStorage hs_theme → data-theme，挂载前执行防闪烁）
 
 // 全局错误兜底：任何渲染/运行时崩溃都显示错误条（不再白屏无提示）
 function showFatal(msg: string) {

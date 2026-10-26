@@ -220,6 +220,13 @@
     <div class="panel">
       <div class="p-head"><h3>显示偏好</h3><span class="sub">保存在本浏览器</span></div>
       <div class="row">
+        <span class="k" style="align-self:center">主题</span>
+        <select v-model="theme" class="inp sel" @change="saveTheme">
+          <option v-for="t in themeList" :key="t.value" :value="t.value">{{ t.label }}</option>
+        </select>
+        <span class="dim" style="align-self:center;font-size:11px">立即生效，保存在本浏览器</span>
+      </div>
+      <div class="row">
         <span class="k" style="align-self:center">驾驶舱刷新间隔</span>
         <select v-model="refreshMs" class="inp sel" @change="saveRefresh">
           <option :value="2000">2 秒</option>
@@ -397,6 +404,11 @@ async function deactivateLic() {
 }
 const pwd = reactive({ old: '', next: '', confirm: '' })
 const refreshMs = ref(parseInt(localStorage.getItem('hs_refresh_ms') || '4000'))
+// 主题（系统设置 → 显示偏好）
+import { THEMES, currentTheme, applyTheme } from '../theme'
+const theme = ref(currentTheme())
+const themeList = THEMES
+function saveTheme() { applyTheme(theme.value) }
 const auth = useAuthStore()
 const router = useRouter()
 const me = auth.username || 'admin'

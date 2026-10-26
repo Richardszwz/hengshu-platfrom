@@ -1,0 +1,52 @@
+/* 浅色主题（白底黑字）——在深色变量系统上覆盖。
+   切换器：document.documentElement.dataset.theme = 'light'（src/theme.ts） */
+:root[data-theme="light"] {
+  --bg: #eef2f6;
+  --panel: rgba(255, 255, 255, .92);
+  --panel-solid: #ffffff;
+  --card: #ffffff;
+  --line: rgba(12, 60, 110, .16);
+  --border: rgba(12, 60, 110, .18);
+  --cyan: #0077b6;              /* 浅色下亮青刺眼，压深 */
+  --cyan-dim: rgba(0, 119, 182, .45);
+  --amber: #b97a00;
+  --red: #d63050;
+  --green: #0a8f5c;
+  --violet: #6353c9;
+  --yellow: #a87f00;
+  --txt: #16222e;               /* 近黑 */
+  --txt-dim: #51636f;
+  --txt-faint: #7d8d99;
+  --muted-foreground: #51636f;
+}
+
+/* —— 写死深色处逐项覆盖 —— */
+:root[data-theme="light"] body {
+  background-image: none;       /* 去 HUD 极光渐变 */
+}
+:root[data-theme="light"] body::before,
+:root[data-theme="light"] body::after {
+  display: none;                /* 去网格底纹+扫描线 */
+}
+:root[data-theme="light"] .side {
+  background: #ffffff;
+  border-right: 1px solid var(--line);
+}
+:root[data-theme="light"] .topbar {
+  background: rgba(255, 255, 255, .85);
+}
+:root[data-theme="light"] .inp,
+:root[data-theme="light"] select, :root[data-theme="light"] select option {
+  background: #ffffff;
+  color: #16222e;
+  border-color: var(--border);
+}
+:root[data-theme="light"] select option:hover,
+:root[data-theme="light"] select option:checked {
+  background: #e3eef7; color: #0a2a44;
+}
+/* 面板 corner 光效在浅色下压淡 */
+:root[data-theme="light"] .panel.corner::before,
+:root[data-theme="light"] .panel.corner::after { opacity: .5; }
+/* 阴影提亮 */
+:root[data-theme="light"] .panel { box-shadow: 0 1px 4px rgba(20, 40, 70, .08); }
