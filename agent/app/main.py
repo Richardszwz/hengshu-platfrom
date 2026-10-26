@@ -131,6 +131,9 @@ def _served_model(inst: dict) -> str:
     return m.group(1) if m else inst.get("model", "")
 
 
+_RECOVER_AT: dict[str, float] = {}   # 自动恢复冷却（同实例 5 分钟内最多拉起一次）
+
+
 def _detect_framework(req) -> str:
     """按启动命令/服务类型推断框架标签（展示用，不影响行为）。"""
     cmd = (getattr(req, "start_cmd", "") or "").lower()
@@ -192,7 +195,8 @@ async def _start_bg(req: StartRequest) -> None:
                 "framework": _detect_framework(req),
                 "port": req.port, "image": req.image, "start_cmd": req.start_cmd,
                 "workdir": req.workdir, "env": req.env, "tier": req.tier,
-                "kind": req.kind, "health_path": req.health_path}
+                "kind": req.kind, "health_path": req.health_path,
+                "desired": "running"}
         if inst:
             inst.update(spec)
         else:
@@ -239,6 +243,11 @@ async def start(req: StartRequest) -> dict:
 
 @app.post("/services/stop/{name}")
 async def stop(name: str) -> dict:
+    # 手动停止打 desired=stopped 标记——自动恢复巡检不拉手动停的实例
+    for x in INSTANCES:
+        if x["model"] == name:
+            x["desired"] = "stopped"
+    _save_services()
     return {"result": await ctl.stop(name)}
 
 
@@ -454,6 +463,19 @@ async def heartbeat_loop() -> None:
                 iid = f"{settings.node_id}:{port}"
                 url = f"http://{host}:{port}"
                 status = await _inst_status(inst["model"], iid)
+                # 自动恢复：容器被外部停（stopped 且非手动停止标记）→ 拉起
+                # （冷却 5min 防反复；crashing 崩溃循环不拉——那是另一种故障）
+                if status == "stopped" and inst.get("desired") != "stopped":
+                    last = _RECOVER_AT.get(iid, 0.0)
+                    if time.time() - last > 300:
+                        _RECOVER_AT[iid] = time.time()
+                        rc, out = await service_ctl._run(
+                            ["docker", "start", f"hs-svc-{inst['model']}"], timeout=60.0)
+                        if rc == 0:
+                            await _push_event("WARN", f"svc ▸ {inst['model']} 检测到外部停止，已自动恢复运行")
+                            status = "running"
+                        else:
+                            await _push_event("ERR", f"svc ▸ {inst['model']} 自动恢复失败: {out[-150:]}")
                 sample = await _collect(inst, url)
                 merged = Sample(
                     gpu_util=sysm["gpu_util"] if sample.gpu_util == 0 else sample.gpu_util,
