@@ -35,6 +35,21 @@ app = FastAPI(title="衡枢路由引擎 HSE", version="0.1.0")
 r = aioredis.Redis.from_url(settings.redis_url, decode_responses=True)
 engine = Engine(r)
 
+
+@app.on_event("startup")
+async def _warmup() -> None:
+    """启动预热：embedding 服务首调（Ollama 加载 bge-m3 需数秒）——
+    不预热的话首个 decide 请求撞上冷启动会把 router 的 hse_timeout 打爆（实测 ReadTimeout 直通）。"""
+    import asyncio
+
+    async def _w() -> None:
+        try:
+            vec = await engine.embedder.embed("预热")
+            log.info("embedding warmup: %s", "ok" if vec else "unavailable（语义规则将跳过）")
+        except Exception as e:
+            log.warning("embedding warmup failed: %s", e)
+    asyncio.get_event_loop().create_task(_w())  # 不阻塞 startup
+
 _lic_doc: dict | None = None
 _lic_state: hslicense.LicenseState | None = None
 _lic_at = 0.0

@@ -314,7 +314,7 @@ async def image_file(img_id: str) -> Response:
     return Response(content=p.read_bytes(), media_type="image/png")
 
 
-async def _bridge_stream(inst, model: str, prompt: str, base_url: str):
+async def _bridge_stream(inst, model: str, prompt: str, base_url: str, sid: str):
     """流式桥接：出图等待期每 15s 发 SSE 心跳注释行（防流式前端空闲超时
     「已取消」——workbuddy 实测 1m28s 零输出被取消），完成后单 chunk 全量图 + stop + DONE。"""
     import asyncio as _aio
@@ -334,6 +334,7 @@ async def _bridge_stream(inst, model: str, prompt: str, base_url: str):
         yield f"data: {json.dumps(err, ensure_ascii=False)}\n\ndata: [DONE]\n\n"
         return
     content = await _bridge_content(model, prompt, b64, base_url)
+    await sessions.bind(sid, model, inst.inst_id)   # 会话分布计入图像模型（流式）
     await redis().incr(STAT_REQ_KEY)
     chunk1 = {"id": msg_id, "object": "chat.completion.chunk", "created": created,
               "model": model,
@@ -348,7 +349,7 @@ async def _bridge_stream(inst, model: str, prompt: str, base_url: str):
 
 
 async def _chat_image_bridge(req: ChatReq, model: str, img_pool: list, ctx: dict,
-                             base_url: str) -> Response:
+                             base_url: str, sid: str) -> Response:
     """chat→image 桥接：对话请求被规则路由到图像模型 → 出图，以 chat completion 格式返回。
 
     prompt 取最后一条 user 消息文本；图片以暂存 URL 内联（前端 markdown 直接渲染）。
@@ -360,11 +361,12 @@ async def _chat_image_bridge(req: ChatReq, model: str, img_pool: list, ctx: dict
         raise HTTPException(400, "图像生成桥接需要非空 user 提示词")
     inst = pick(img_pool, None)
     if req.stream:
-        return StreamingResponse(_bridge_stream(inst, model, prompt, base_url),
+        return StreamingResponse(_bridge_stream(inst, model, prompt, base_url, sid),
                                  media_type="text/event-stream",
                                  headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
     b64 = await _bridge_fetch(inst, model, prompt)
     content = await _bridge_content(model, prompt, b64, base_url)
+    await sessions.bind(sid, model, inst.inst_id)   # 会话分布计入图像模型（非流式）
     await redis().incr(STAT_REQ_KEY)
     return JSONResponse({
         "id": f"chatcmpl-img-{uuid.uuid4().hex[:12]}",
@@ -431,7 +433,7 @@ async def chat(req: ChatReq, request: Request,
                     img_pool = [c for c in img_pool if c.model in allowed0]
                 if img_pool:
                     return await _chat_image_bridge(req, model, img_pool, ctx,
-                                                    str(request.base_url).rstrip("/"))
+                                                    str(request.base_url).rstrip("/"), sid)
         # HSE 指定的模型无在线实例 → 回退全池（引擎决策是建议不是命令）
         if not candidates and decided:
             candidates = await registry.all_instances()

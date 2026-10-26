@@ -26,7 +26,7 @@ class Settings(BaseSettings):
     # HSE 路由引擎地址；空串=不启用（引擎失联自动降级默认池）
     hse_url: str = "http://127.0.0.1:9100"
     # HSE 决策超时（秒）：STD 信号µs级，超时即降级
-    hse_timeout: float = 2.0
+    hse_timeout: float = 8.0  # 语义评估冷启动（Ollama 首调加载 bge-m3 数秒）不能拖死路由
 
 
 settings = Settings()
