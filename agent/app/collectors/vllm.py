@@ -51,16 +51,22 @@ class VllmCollector:
         gen_total = _gauge(text, "vllm:generation_tokens_total")
         ttft_sum = _gauge(text, "vllm:time_to_first_token_seconds_sum")
         ttft_cnt = _gauge(text, "vllm:time_to_first_token_seconds_count")
+        kv = _gauge(text, "vllm:gpu_cache_usage_perc") * 100.0   # 0-1 → %
 
         now = time.perf_counter()  # 进程内差分用 perf_counter（monotonic 在部分 Windows 环境被冻结）
         tps = 0.0
         # TTFT：累计平均（sum/count）——窗口制在空闲期会归零，驾驶舱体验差
         ttft_ms = (ttft_sum / ttft_cnt * 1000.0) if ttft_cnt > 0 else 0.0
+        ttft_win = ttft_ms                   # 无差分数据时回落累计值
         prev = _PREV.get(base_url)
         if prev is not None:
             dt = now - prev[0]
             if dt > 0:
                 tps = max(gen_total - prev[1], 0.0) / dt
+                # 窗口 TTFT：本窗口内有新请求才算（差分），无新请求保持上次窗口值
+                d_sum, d_cnt = ttft_sum - prev[2], ttft_cnt - prev[3]
+                if d_cnt > 0 and d_sum >= 0:
+                    ttft_win = d_sum / d_cnt * 1000.0
         _PREV[base_url] = (now, gen_total, ttft_sum, ttft_cnt)
 
         return Sample(
@@ -68,4 +74,6 @@ class VllmCollector:
             tokens_per_s=round(tps, 1),
             sessions=int(running),
             ttft=round(ttft_ms, 1),
+            kv=round(kv, 1),
+            ttft_win=round(ttft_win, 1),
         )

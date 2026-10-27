@@ -487,6 +487,10 @@ async def chat(req: ChatReq, request: Request,
         if not pool:
             break
         inst = pick(pool, bound_id)
+        # shadow 模式：v1 已生效，v2 同步计算并记录（多候选才有比较意义）
+        if settings.scheduler_mode == "shadow" and len(pool) > 1:
+            from .balancer import shadow_record
+            await shadow_record(redis(), uuid.uuid4().hex[:12], pool, inst, bound_id)
         tried.add(inst.inst_id)
         # 上游真实模型名：实例注册的 served_model 优先（服务名 ≠ vllm --served-model-name 时改写，防上游 404）
         payload["model"] = inst.served_model or inst.model

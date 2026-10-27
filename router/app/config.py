@@ -28,5 +28,17 @@ class Settings(BaseSettings):
     # HSE 决策超时（秒）：STD 信号µs级，超时即降级
     hse_timeout: float = 8.0  # 语义评估冷启动（Ollama 首调加载 bge-m3 数秒）不能拖死路由
 
+    # 调度器模式：v1（默认，线性加权现状）/ v2（排队+KV+窗口TTFT 主信号）/ shadow（v1 生效，v2 同步计算落 hs:shadow:log）
+    scheduler_mode: str = "v1"
+    # v2 权重（env SCHED_V2_W_WAITING 等可覆盖；三者不强制归一，打分只做相对比较）
+    sched_v2_w_waiting: float = 0.45
+    sched_v2_w_kv: float = 0.30
+    sched_v2_w_ttft: float = 0.25
+    # v2 准入阈值（%）：超过即视为满员，分数 ×0.01 排尾（不再作为主排序信号，只做容量闸门）
+    sched_v2_vram_gate: float = 98.0
+    sched_v2_kv_gate: float = 99.0
+    # shadow 决策记录环长度
+    shadow_log_cap: int = 500
+
 
 settings = Settings()
