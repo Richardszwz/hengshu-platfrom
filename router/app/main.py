@@ -9,6 +9,7 @@ P0 的 Mock 说明：模拟节点的 /v1/chat/completions 由 scripts/mock_agent
 """
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import logging
@@ -23,24 +24,33 @@ from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel
 
+from .authcache import AuthCache
 from .balancer import pick
 from .config import settings
 from .keys import EVENTS_KEY, STAT_REQ_KEY
 from .registry import Instance, Registry
 from .session import SessionStore
+from .wal import UsageWal, replay_loop
 
 log = logging.getLogger("router")
 
 app = FastAPI(title="衡枢 Router", version="0.1.0")
 _r: aioredis.Redis | None = None
+_auth_cache = AuthCache(ttl=settings.auth_cache_ttl)
+_wal: UsageWal | None = None
 
 
 @app.on_event("startup")
 async def _startup() -> None:
-    global _redis, registry, sessions
+    global _redis, registry, sessions, _wal
     _redis = aioredis.from_url(settings.redis_url, decode_responses=True)
     registry = Registry(_redis)
     sessions = SessionStore(_redis)
+    # 计量 WAL：Redis 挂时计量落本地文件，恢复后幂等补写（request_id 去重）
+    _wal = UsageWal(settings.usage_wal_path
+                    or os.path.join(settings.data_dir, "usage-wal.jsonl"))
+    t = asyncio.create_task(replay_loop(_wal, _redis, settings.wal_replay_interval))
+    t.add_done_callback(lambda *_: None)   # 持引用防 GC 提前回收后台任务
 
 
 # ---------- 依赖 ----------
@@ -65,47 +75,71 @@ def auth(authorization: str = Header(default="")) -> dict:
 
 
 async def auth_tenant(ctx: dict) -> dict:
-    """异步租户认证（auth 依赖的补全）：校验租户 key 并回读限额。"""
+    """异步租户认证（auth 依赖的补全）：校验租户 key 并回读限额。
+    Redis 降级：用进程内 LRU 缓存兜底（AUTH_CACHE_TTL）；缓存也没有 → 401（没见过的 key 不放行）。"""
     if ctx.get("checked"):
         return ctx
     token = ctx.get("token", "")
     if not token:
         raise HTTPException(401, "invalid api key")
+    from redis.exceptions import RedisError
     r = redis()
-    tid = await r.hget("hs:tokens", token)
-    if not tid:
-        raise HTTPException(401, "invalid api key")
-    t = await r.hgetall(f"hs:tenant:{tid}")
-    if not t:
-        raise HTTPException(403, "tenant not found")
-    allowed = {m.strip() for m in (t.get("allowed_models") or "").split(",") if m.strip()}
-    ctx.update(tid=tid, tenant=t.get("name", tid),
-               qps_limit=int(t.get("qps_limit", "0")), checked=True,
-               allowed_models=allowed)
-    return ctx
+    try:
+        tid = await r.hget("hs:tokens", token)
+        if not tid:
+            raise HTTPException(401, "invalid api key")
+        t = await r.hgetall(f"hs:tenant:{tid}")
+        if not t:
+            raise HTTPException(403, "tenant not found")
+        allowed = {m.strip() for m in (t.get("allowed_models") or "").split(",") if m.strip()}
+        ctx.update(tid=tid, tenant=t.get("name", tid),
+                   qps_limit=int(t.get("qps_limit", "0")), checked=True,
+                   allowed_models=allowed)
+        _auth_cache.put(f"tok:{token}", ctx)   # 成功即缓存（降级期兜底）
+        return ctx
+    except (RedisError, OSError) as e:
+        cached = _auth_cache.get(f"tok:{token}")
+        if cached:
+            cached["degraded"] = True
+            log.warning("auth_degraded: Redis 不可用（%s），租户认证走 LRU 缓存", type(e).__name__)
+            return cached
+        raise HTTPException(401, "invalid api key (auth backend unavailable)") from e
 
 
 async def _rate_ok(tid: str, limit: int) -> bool:
-    """租户 QPS 滑动窗口（zset，1 秒窗）：超限额 → False。"""
+    """租户 QPS 滑动窗口（zset，1 秒窗）：超限额 → False。Redis 降级：放行（限流让位于可用性）。"""
+    from redis.exceptions import RedisError
     r = redis()
     now = time.time()
     key = f"hs:rl:{tid}"
-    async with r.pipeline() as p:
-        p.zremrangebyscore(key, 0, now - 1.0)
-        p.zadd(key, {f"{now}-{uuid.uuid4().hex[:8]}": now})
-        p.zcard(key)
-        p.expire(key, 5)
-        _, _, cnt, _ = await p.execute()
-    return cnt <= limit
+    try:
+        async with r.pipeline() as p:
+            p.zremrangebyscore(key, 0, now - 1.0)
+            p.zadd(key, {f"{now}-{uuid.uuid4().hex[:8]}": now})
+            p.zcard(key)
+            p.expire(key, 5)
+            _, _, cnt, _ = await p.execute()
+        return cnt <= limit
+    except (RedisError, OSError):
+        log.warning("ratelimit_degraded: Redis 不可用，放行 %s", tid)
+        return True
 
 
-async def _record_usage(tid: str, usage: dict) -> None:
-    """计量：usage {prompt_tokens, completion_tokens} → hs:tenant:{tid}.tokens_total。"""
+async def _record_usage(tid: str, usage: dict, request_id: str = "") -> None:
+    """计量：usage {prompt_tokens, completion_tokens} → hs:tenant:{tid}.tokens_total。
+    Redis 降级：写本地 WAL（按行 JSON），恢复后后台幂等补写（request_id 去重）。"""
     if not tid or not usage:
         return
+    from redis.exceptions import RedisError
     total = int(usage.get("prompt_tokens") or 0) + int(usage.get("completion_tokens") or 0)
-    if total > 0:
+    if total <= 0:
+        return
+    try:
         await redis().hincrby(f"hs:tenant:{tid}", "tokens_total", total)
+    except (RedisError, OSError):
+        if _wal is not None:
+            _wal.append(request_id or uuid.uuid4().hex, tid, usage)
+            log.warning("usage_degraded: 计量落 WAL（%s +%d tokens）", tid, total)
 
 
 # ---------- 前缀亲和（ENT affinity，Dynamo KV-aware 思路的轻量版） ----------
@@ -229,7 +263,11 @@ async def resolve_model(model: str, rule_type: str | None) -> str:
     （chat 里对 auto 走全池负载选择）。
     """
     if rule_type:
-        mapped = await redis().hget("hs:rules", rule_type)
+        from redis.exceptions import RedisError
+        try:
+            mapped = await redis().hget("hs:rules", rule_type)
+        except (RedisError, OSError):
+            mapped = None               # 降级：规则路由失效，按原模型走
         if mapped:
             return mapped
     return model
@@ -335,7 +373,10 @@ async def _bridge_stream(inst, model: str, prompt: str, base_url: str, sid: str)
         return
     content = await _bridge_content(model, prompt, b64, base_url)
     await sessions.bind(sid, model, inst.inst_id)   # 会话分布计入图像模型（流式）
-    await redis().incr(STAT_REQ_KEY)
+    try:
+        await redis().incr(STAT_REQ_KEY)
+    except Exception:
+        pass                            # 降级：统计丢失可接受
     chunk1 = {"id": msg_id, "object": "chat.completion.chunk", "created": created,
               "model": model,
               "choices": [{"index": 0, "delta": {"role": "assistant", "content": content},
@@ -367,7 +408,10 @@ async def _chat_image_bridge(req: ChatReq, model: str, img_pool: list, ctx: dict
     b64 = await _bridge_fetch(inst, model, prompt)
     content = await _bridge_content(model, prompt, b64, base_url)
     await sessions.bind(sid, model, inst.inst_id)   # 会话分布计入图像模型（非流式）
-    await redis().incr(STAT_REQ_KEY)
+    try:
+        await redis().incr(STAT_REQ_KEY)
+    except Exception:
+        pass                            # 降级：统计丢失可接受
     return JSONResponse({
         "id": f"chatcmpl-img-{uuid.uuid4().hex[:12]}",
         "object": "chat.completion",
@@ -390,11 +434,16 @@ async def chat(req: ChatReq, request: Request,
     if ctx["qps_limit"] > 0 and not await _rate_ok(ctx["tid"], ctx["qps_limit"]):
         raise HTTPException(429, f"tenant '{ctx['tenant']}' QPS limit exceeded ({ctx['qps_limit']}/s)")
     sid = x_session_id or req.session_id or uuid.uuid4().hex
-    await redis().incr(STAT_REQ_KEY)  # QPS 统计：由控制台按时间差分
-    # 请求时间戳流（控制台算滑动窗口 QPS——瞬时差分在稀疏流量下恒为 0）
-    _r0 = redis()
-    await _r0.rpush("hs:stat:reqts", str(time.time()))
-    await _r0.ltrim("hs:stat:reqts", -600, -1)
+    request_id = uuid.uuid4().hex          # 计量 WAL 幂等去重键
+    from redis.exceptions import RedisError
+    try:
+        await redis().incr(STAT_REQ_KEY)  # QPS 统计：由控制台按时间差分
+        # 请求时间戳流（控制台算滑动窗口 QPS——瞬时差分在稀疏流量下恒为 0）
+        _r0 = redis()
+        await _r0.rpush("hs:stat:reqts", str(time.time()))
+        await _r0.ltrim("hs:stat:reqts", -600, -1)
+    except (RedisError, OSError):
+        log.warning("stats_degraded: Redis 不可用，QPS 统计跳过")
     # 规则路由：X-Type / body.type 命中 hs:rules 映射表则改写目标模型
     rule_type = x_type or req.type
     model = await resolve_model(req.model, rule_type)
@@ -464,7 +513,10 @@ async def chat(req: ChatReq, request: Request,
     if "affinity" in await _engine_caps():
         phash = _prefix_hash(req.messages)
         if phash:
-            aff = await redis().get(f"hs:affinity:{phash}")
+            try:
+                aff = await redis().get(f"hs:affinity:{phash}")
+            except (RedisError, OSError):
+                aff = None                  # 降级：无亲和，按负载走
             if aff and any(c.inst_id == aff for c in candidates):
                 candidates = (  # 亲和实例置顶（pick 在同负载下取前）
                     [c for c in candidates if c.inst_id == aff]
@@ -490,7 +542,10 @@ async def chat(req: ChatReq, request: Request,
         # shadow 模式：v1 已生效，v2 同步计算并记录（多候选才有比较意义）
         if settings.scheduler_mode == "shadow" and len(pool) > 1:
             from .balancer import shadow_record
-            await shadow_record(redis(), uuid.uuid4().hex[:12], pool, inst, bound_id)
+            try:
+                await shadow_record(redis(), uuid.uuid4().hex[:12], pool, inst, bound_id)
+            except Exception:
+                pass                     # 降级：shadow 记录丢失可接受
         tried.add(inst.inst_id)
         # 上游真实模型名：实例注册的 served_model 优先（服务名 ≠ vllm --served-model-name 时改写，防上游 404）
         payload["model"] = inst.served_model or inst.model
@@ -499,17 +554,32 @@ async def chat(req: ChatReq, request: Request,
             await sessions.bind(sid, inst.model, inst.inst_id)  # 写真实落点模型（会话分布按真实模型聚合，不再显示 auto）
             await sessions.append_history(sid, req.messages)
             if phash:  # 亲和回写（30min TTL，随流量滚动）
-                await redis().setex(f"hs:affinity:{phash}", 1800, inst.inst_id)
+                try:
+                    await redis().setex(f"hs:affinity:{phash}", 1800, inst.inst_id)
+                except (RedisError, OSError):
+                    pass                   # 降级：亲和不记，下请求按负载走
             # 注：不再逐请求写 route ▸ 事件——每秒数十条会把审计/告警淹出环形缓冲
+            # Redis 降级标记汇总：快照路由 / 粘性失效 / 鉴权走缓存 → 响应头暴露
+            degraded_hdr = {}
+            if registry.degraded or sessions.degraded or ctx.get("degraded"):
+                marks = []
+                if registry.degraded:
+                    marks.append("registry_snapshot")
+                if sessions.degraded:
+                    marks.append("sticky")
+                if ctx.get("degraded"):
+                    marks.append("auth")
+                degraded_hdr["X-Hengshu-Degraded"] = ",".join(marks)
             if not req.stream:
                 body = json.loads(resp)
                 body["session_id"] = sid
                 body["instance"] = inst.inst_id
-                await _record_usage(ctx["tid"], body.get("usage"))
-                return JSONResponse(body)
+                await _record_usage(ctx["tid"], body.get("usage"), request_id)
+                return JSONResponse(body, headers=degraded_hdr)
             return StreamingResponse(
-                _sse_with_footer(resp, sid, inst.inst_id, ctx["tid"]),
+                _sse_with_footer(resp, sid, inst.inst_id, ctx["tid"], request_id),
                 media_type="text/event-stream",
+                headers=degraded_hdr,
             )
         except (httpx.HTTPError, json.JSONDecodeError, OSError) as e:  # OSError 覆盖 ConnectionResetError 等裸网络异常
             last_err = f"{inst.inst_id}: {type(e).__name__} {e}"
@@ -585,7 +655,7 @@ class _SSE:
             await self.client.aclose()
 
 
-async def _sse_with_footer(sse: _SSE, sid: str, inst_id: str, tid: str = ""):
+async def _sse_with_footer(sse: _SSE, sid: str, inst_id: str, tid: str = "", request_id: str = ""):
     usage_seen: dict = {}
     if sse.head:                       # 预读的首 chunk 先吐（计量也扫）
         chunks = [sse.head]
@@ -617,7 +687,7 @@ async def _sse_with_footer(sse: _SSE, sid: str, inst_id: str, tid: str = ""):
         yield "data: [DONE]\n\n"
         return
     if usage_seen:
-        await _record_usage(tid, usage_seen)
+        await _record_usage(tid, usage_seen, request_id)
     yield f"data: {json.dumps({'hengshu_meta': {'session_id': sid, 'instance': inst_id}})}\n\n"
 
 
@@ -625,10 +695,13 @@ async def _event(level: str, msg: str) -> None:
     r = redis()
     line = json.dumps({"ts": round(time.time(), 3), "level": level, "msg": msg},
                       ensure_ascii=False)
-    async with r.pipeline() as p:
-        p.rpush(EVENTS_KEY, line)
-        p.ltrim(EVENTS_KEY, -200, -1)
-        await p.execute()
+    try:
+        async with r.pipeline() as p:
+            p.rpush(EVENTS_KEY, line)
+            p.ltrim(EVENTS_KEY, -200, -1)
+            await p.execute()
+    except Exception:
+        log.info("event(dropped, redis down) [%s] %s", level, msg)   # 降级：事件丢失，日志留痕
 
 
 if __name__ == "__main__":

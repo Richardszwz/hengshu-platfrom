@@ -40,5 +40,10 @@ class Settings(BaseSettings):
     # shadow 决策记录环长度
     shadow_log_cap: int = 500
 
+    # Redis 降级（T3）：鉴权 LRU 兜底 TTL（秒）；计量 WAL 文件与补写间隔
+    auth_cache_ttl: float = 300.0
+    usage_wal_path: str = ""                    # 空 = {data_dir}/usage-wal.jsonl
+    wal_replay_interval: float = 10.0
+
 
 settings = Settings()
