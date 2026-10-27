@@ -521,45 +521,97 @@ async def chat(req: ChatReq, request: Request,
 
 
 async def _proxy(inst: Instance, payload: dict, stream: bool):
-    """非流式→收全 JSON；流式→攒迭代器（首包后即视为成功）。"""
+    """非流式→收全 JSON；流式→收紧成功判定点：读到首个 SSE 数据行才算上游出活。
+    首 token 前的异常（连接拒/5xx/超时）在此抛出——调用方按可迁移重试处理，
+    且此刻客户端未收到任何字节，迁移不会重复下发。"""
     client = httpx.AsyncClient(timeout=settings.upstream_timeout, trust_env=False)  # 集群内网流量不走系统代理
     if not stream:
         r = await client.post(f"{inst.url}/v1/chat/completions", json=payload)
         r.raise_for_status()
         return r.text
     resp_it = client.stream("POST", f"{inst.url}/v1/chat/completions", json=payload)
-    return _SSE(client, resp_it)
+    sse = _SSE(client, resp_it)
+    sse.head = await sse.read_head()   # 读到首行才算成功；异常向上抛=可重试
+    return sse
 
 
 class _SSE:
-    """流式上游句柄：迭代 yield SSE 行，关闭时释放连接。"""
+    """流式上游句柄：迭代 yield SSE 行，关闭时释放连接。
+    first_token_sent：首个 data 数据行是否已下发——下发后禁止迁移（客户端已收内容，重试会拼接乱码）。"""
 
     def __init__(self, client: httpx.AsyncClient, it):
         self.client, self.it = client, it
+        self.first_token_sent = False
+        self.head = ""                    # read_head 预读的首 chunk（由转发器先吐）
+        self._resp = None
+        self._line_it = None
+
+    async def read_head(self) -> str:
+        """读到首个 SSE 行（带换行返回；空流返回 ""）。
+        此方法内的一切异常=上游未出活，可安全迁移。"""
+        self._resp = await self.it.__aenter__()
+        self._resp.raise_for_status()
+        self._line_it = self._resp.aiter_lines()
+        try:
+            line = await self._line_it.__anext__()
+        except StopAsyncIteration:
+            return ""
+        self._mark(line)
+        return line + "\n"
+
+    def _mark(self, line: str) -> None:
+        if line.startswith("data:") and line.strip() != "data: [DONE]":
+            self.first_token_sent = True
 
     def __aiter__(self):
         return self._gen()
 
     async def _gen(self):
-        async with self.it as resp:
-            resp.raise_for_status()
-            async for line in resp.aiter_lines():
+        try:
+            if self._resp is None:
+                self._resp = await self.it.__aenter__()
+                self._resp.raise_for_status()
+                self._line_it = self._resp.aiter_lines()
+            async for line in self._line_it:
+                self._mark(line)
                 yield line + "\n"
-        await self.client.aclose()
+        finally:
+            if self._resp is not None:
+                await self.it.__aexit__(None, None, None)
+            await self.client.aclose()
 
 
 async def _sse_with_footer(sse: _SSE, sid: str, inst_id: str, tid: str = ""):
     usage_seen: dict = {}
-    async for chunk in sse:
-        # 流式计量：vLLM/OpenAI 在 stream_options.include_usage 下于末块返回 usage
-        if '"usage"' in chunk and '"prompt_tokens"' in chunk:
-            for ln in chunk.splitlines():
-                if ln.startswith("data: ") and '"usage"' in ln:
-                    try:
-                        usage_seen = json.loads(ln[6:]).get("usage") or {}
-                    except json.JSONDecodeError:
-                        pass
-        yield chunk
+    if sse.head:                       # 预读的首 chunk 先吐（计量也扫）
+        chunks = [sse.head]
+    else:
+        chunks = []
+    try:
+        async for chunk in sse:
+            chunks.append(chunk)
+            for c in chunks:
+                # 流式计量：vLLM/OpenAI 在 stream_options.include_usage 下于末块返回 usage
+                if '"usage"' in c and '"prompt_tokens"' in c:
+                    for ln in c.splitlines():
+                        if ln.startswith("data: ") and '"usage"' in ln:
+                            try:
+                                usage_seen = json.loads(ln[6:]).get("usage") or {}
+                            except json.JSONDecodeError:
+                                pass
+                yield c
+            chunks.clear()
+    except (httpx.HTTPError, OSError) as e:
+        # 首 token 已下发后上游断流：禁止迁移（客户端已收内容，重试会拼接乱码）——
+        # 向客户端发 OpenAI 兼容 SSE error 事件后正常关闭
+        log.warning("stream interrupted from %s after first_token_sent=%s: %r",
+                    inst_id, sse.first_token_sent, e)
+        await _event("WARN", f"stream ▸ sess#{sid[:8]} 上游 {inst_id} 出流后中断（{type(e).__name__}）——已通知客户端可重试")
+        err = {"error": {"message": f"上游实例 {inst_id} 流式中断（{type(e).__name__}），本次响应不完整，请重试",
+                         "type": "upstream_interrupted", "retryable": True}}
+        yield f"data: {json.dumps(err, ensure_ascii=False)}\n\n"
+        yield "data: [DONE]\n\n"
+        return
     if usage_seen:
         await _record_usage(tid, usage_seen)
     yield f"data: {json.dumps({'hengshu_meta': {'session_id': sid, 'instance': inst_id}})}\n\n"
