@@ -21,7 +21,8 @@ router = APIRouter(prefix="/api/nodes", tags=["nodes"], dependencies=[Depends(cu
 
 
 class NodeAddReq(BaseModel):
-    node_id: str = Field(min_length=1, max_length=64)
+    node_id: str = Field(min_length=1, max_length=64,
+                         pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")   # 进 redis key/docker 名/shell 命令三处，必须白名单字符集
     hostname: str = ""            # 重装可留空 → 回退 hs:conn 已存连接信息
     ssh_port: int = 22
     username: str = ""

@@ -719,12 +719,17 @@ async def _proxy(inst: Instance, payload: dict, stream: bool):
     且此刻客户端未收到任何字节，迁移不会重复下发。"""
     client = httpx.AsyncClient(timeout=settings.upstream_timeout, trust_env=False)  # 集群内网流量不走系统代理
     if not stream:
-        r = await client.post(f"{inst.url}/v1/chat/completions", json=payload)
-        r.raise_for_status()
-        return r.text
+        async with client:                           # 非流式用完即关（此前泄漏 client，GC 兜底挂 CLOSE_WAIT）
+            r = await client.post(f"{inst.url}/v1/chat/completions", json=payload)
+            r.raise_for_status()
+            return r.text
     resp_it = client.stream("POST", f"{inst.url}/v1/chat/completions", json=payload)
     sse = _SSE(client, resp_it)
-    sse.head = await sse.read_head()   # 读到首行才算成功；异常向上抛=可重试
+    try:
+        sse.head = await sse.read_head()   # 读到首行才算成功；异常向上抛=可重试
+    except Exception:
+        await sse.aclose()               # 预读失败必须清理半开连接（此前泄漏 client/stream context）
+        raise
     return sse
 
 
@@ -758,6 +763,14 @@ class _SSE:
 
     def __aiter__(self):
         return self._gen()
+
+    async def aclose(self) -> None:
+        """显式清理（预读失败路径用；正常迭代由 _gen 的 finally 释放）。"""
+        try:
+            if self._resp is not None:
+                await self.it.__aexit__(None, None, None)
+        finally:
+            await self.client.aclose()
 
     async def _gen(self):
         try:

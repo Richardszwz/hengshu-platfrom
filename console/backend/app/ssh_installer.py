@@ -140,10 +140,12 @@ async def install(r: aioredis.Redis, *, node_id: str, host: str, ssh_port: int,
                 "-v /tmp/hengshu-img:/tmp/hengshu-img "   # 镜像 tar 落点须宿主机共享（docker daemon 是宿主进程读宿主文件系统）
                 f"--gpus all {agent_image}"
             )
-            # 主机名传入容器（否则心跳 hostname 是容器 ID）
+            # 主机名传入容器（否则心跳 hostname 是容器 ID）；
+            # 主机名来自目标机输出——白名单过滤防 shell 注入（纵深：目标机被控也不能反手注入平台机）
             host_name = await _run(conn, "hostname")
+            host_name = "".join(c for c in host_name.strip() if c.isalnum() or c in "-_")[:64]
             if host_name:
-                cmd = cmd.replace("--gpus all", f"-e NODE_HOSTNAME='{host_name.strip()}' --gpus all")
+                cmd = cmd.replace("--gpus all", f"-e NODE_HOSTNAME='{host_name}' --gpus all")
             rc_out = await _run(conn, cmd, timeout=INSTALL_TIMEOUT)
             # 校验容器真实运行（docker run 失败也会输出"Unable to find image..."等文本）
             state = await _run(conn,

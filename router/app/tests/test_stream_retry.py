@@ -6,6 +6,7 @@ from pathlib import Path
 
 import fakeredis.aioredis
 import httpx
+import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -153,3 +154,49 @@ def _fake_request():
     class _R:
         base_url = "http://test:9000/"
     return _R()
+
+
+def test_proxy_cleans_client_on_head_failure(monkeypatch):
+    """预读失败（首 token 前）必须关 client——回归防连接泄漏（压测下 fd 耗尽的那种 bug）。"""
+    import app.main as m
+    closed = []
+
+    class _TrackSSE:
+        def __init__(self, *a, **k):
+            self.head = ""
+            self.first_token_sent = False
+        async def read_head(self):
+            raise httpx.ConnectError("refused at head")
+        async def aclose(self):
+            closed.append(1)
+
+    monkeypatch.setattr(m, "_SSE", _TrackSSE)
+    inst = m.Instance(node_id="N1", port=8100, model="m", framework="vllm",
+                      url="http://n1:8100", status="running", metrics={})
+    with pytest.raises(httpx.ConnectError):
+        asyncio.run(m._proxy(inst, {"model": "m", "messages": []}, stream=True))
+    assert closed == [1]                       # aclose 被调，连接清理
+
+
+def test_proxy_nonstream_closes_client(monkeypatch):
+    """非流式用完即关 client（此前每请求泄漏一个 AsyncClient）。"""
+    import app.main as m
+    closed = []
+    real_client = m.httpx.AsyncClient
+
+    class _TrackClient(real_client):
+        async def __aexit__(self, *a):
+            closed.append(1)
+            return await super().__aexit__(*a)
+        async def post(self, url, json=None):
+            class _R:
+                text = '{"ok": 1}'
+                def raise_for_status(self): pass
+            return _R()
+
+    monkeypatch.setattr(m.httpx, "AsyncClient", _TrackClient)
+    inst = m.Instance(node_id="N1", port=8100, model="m", framework="vllm",
+                      url="http://n1:8100", status="running", metrics={})
+    out = asyncio.run(m._proxy(inst, {"model": "m"}, stream=False))
+    assert out == '{"ok": 1}'
+    assert closed == [1]
