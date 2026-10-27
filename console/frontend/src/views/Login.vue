@@ -3,7 +3,7 @@
     <div class="panel corner login-panel">
       <div class="logo">
         <!-- Logo 临时隐藏（待新设计稿）；恢复：放回 <img src="/logo.png" class="logo-img" /> -->
-        <div><b>博菡衡枢<span style="color:var(--cyan);font-size:12px;letter-spacing:1px"> HENGSHU</span></b><small>GPU CLUSTER LB · 博菡信息科技</small></div>
+        <div><b>博菡衡枢<span style="color:var(--cyan);font-size:12px;letter-spacing:1px"> HENGSHU</span></b><small>GPU CLUSTER LB</small></div>
       </div>
       <p class="login-slogan">万流归一 · 衡以分之</p>
       <input v-model="username" class="hs-input" placeholder="用户名" autocomplete="username" />
@@ -11,7 +11,7 @@
              autocomplete="current-password" @keyup.enter="doLogin" />
       <button class="hs-btn" :disabled="loading" @click="doLogin">{{ loading ? '验证中…' : '登 录' }}</button>
       <div v-if="error" class="login-err">{{ error }}</div>
-      <p class="login-copy">© 苏州市博菡信息科技有限公司 · 博菡衡枢 HENGSHU</p>
+      <p class="login-copy">博菡衡枢 HENGSHU</p>
     </div>
   </div>
 </template>

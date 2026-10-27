@@ -242,7 +242,7 @@
     <div class="copyright-bar">
       <div>
         <b>博菡衡枢 HENGSHU</b> <span class="dim">万流归一 · 衡以分之</span><br/>
-        <span class="dim">© 苏州市博菡信息科技有限公司 版权所有 · 版本 v{{ info?.platform_version || uiVersion }}</span>
+        <span class="dim">版本 v{{ info?.platform_version || uiVersion }}</span>
       </div>
     </div>
   </AppLayout>

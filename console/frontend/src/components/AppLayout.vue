@@ -3,7 +3,7 @@
     <aside class="side">
       <div class="logo">
         <!-- Logo 临时隐藏（待新设计稿）；恢复：放回 <img src="/logo.png" class="logo-img" /> -->
-        <div><b>博菡衡枢<span style="color:var(--cyan);font-size:12px;letter-spacing:1px"> HENGSHU</span></b><small>GPU CLUSTER LB · 博菡信息科技</small></div>
+        <div><b>博菡衡枢<span style="color:var(--cyan);font-size:12px;letter-spacing:1px"> HENGSHU</span></b><small>GPU CLUSTER LB</small></div>
       </div>
       <nav class="nav">
         <router-link to="/" :class="{ on: route.name === 'dashboard' }"><span class="ico"></span>概览驾驶舱</router-link>
