@@ -48,6 +48,7 @@ jobs:
             { echo "### Pytest 失败摘要"; echo '```'; tail -30 pytest.out; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
             exit 1
           }
+          python -m pytest scripts/tests -q   # T0 基线工具测试（轻量，无服务依赖）
         env:
           REDIS_URL: redis://localhost:6379/0
           ADMIN_PASSWORD_HASH: ${{ secrets.CI_ADMIN_HASH }}

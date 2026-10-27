@@ -1,0 +1,45 @@
+# 衡枢压测基线配置（T0）——唯一事实源：对照组与衡枢用同一份配置跑。
+# 改动本文件=换基线；结果目录 bench/results/{date}-{target}.json 按日期+目标隔离。
+meta:
+  name: "hengshu-baseline"
+  # 版本矩阵（钉死——换任何一个都视为新基线）
+  vllm_version: "0.11.0"              # 对照组镜像 tag + 衡枢侧实例同版本
+  vllm_image: "vllm/vllm-openai:v0.11.0"
+  model: "Qwen/Qwen3-8B"              # HF 名；本地路径由 bench-baseline.sh --model-path 覆盖
+  model_served_name: "Qwen3-8B"
+  quantization: "bf16"                # 无量化
+  gpu: "RTX 5090 D 32GB"
+  gpu_count: 1                        # 单机单卡跑 4 实例（显存切分，见 control.gpu_mem_util）
+  os: "Ubuntu 22.04 (x86_64)"
+
+# 对照组形态：4 个 vLLM 实例 + nginx upstream 轮询（= 多数人现状）
+control:
+  instances: 4
+  gpu_mem_util: 0.22                  # 单卡 32GB × 0.22 ≈ 7GB/实例（8B bf16 权重 16GB？见下）
+  # 注：Qwen3-8B bf16 权重约 16GB——单卡放不下 4 个 bf16 实例。
+  # 若坚持 4 实例同卡，把 quantization 换 FP8（--quantization fp8，权重约 9GB，0.28×4）。
+  # 或者 instances 改 2。脚本启动时会校验显存并给出建议。
+  nginx_listen: 8081
+  enforce_eager: true                 # 关 CUDA graph 抢显存，基线对比一致性优先
+
+# 负载（钉死参数=可复现；vllm bench serve 用 num_prompts 而非时长，时长为参考值）
+load:
+  concurrency_levels: [8, 16, 32, 64, 128]
+  num_prompts_per_level: 256          # 每档位固定请求数（时长随吞吐浮动，约 1-4min/档）
+  expected_minutes_per_level: "~2"
+  input_len: 512                      # random 数据集输入 token 数（均匀分布均值）
+  output_len: 256                     # 输出 token 上限（ignore_eos 强制打满，吞吐可比）
+  temperature: 0.0                    # 钉死——消除采样随机性
+  seed: 42                            # vllm bench serve --seed
+  stream: true                        # 流式（TTFT 口径=首 chunk 到达）
+
+# 指标口径（与 vllm bench serve --save-result 输出字段对齐）
+metrics:
+  ttft_p50: "p50_ttft_ms"
+  ttft_p95: "p95_ttft_ms"
+  throughput: "total_token_throughput"   # tokens/s（in+out 合计）
+  success_rate: "successful_requests / num_prompts"
+
+# 复现性验收：同配置连跑两遍，TTFT P95 偏差 < 5%（bench-report 比对两组 json）
+repro:
+  ttft_p95_tolerance: 0.05
