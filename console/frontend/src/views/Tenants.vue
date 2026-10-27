@@ -48,7 +48,9 @@ curl {{ apiBase }}/chat/completions \
       <form class="t-form" @submit.prevent="create">
         <input v-model.trim="newId" class="inp" placeholder="租户标识（小写字母/数字/-_，自动转小写）"
                required @input="newId = newId.toLowerCase()" />
-        <input v-model.number="newQps" class="inp qps" type="number" min="1" max="10000" placeholder="QPS 上限" />
+        <input v-model.number="newTpm" class="inp qps" type="number" min="0" placeholder="TPM 上限（token/min，0=不限）" title="TPM 限流（推荐主维度）" />
+        <input v-model.number="newConc" class="inp qps" type="number" min="0" placeholder="并发上限（0=不限）" title="并发数限流" />
+        <input v-model.number="newQps" class="inp qps" type="number" min="0" max="100000" placeholder="QPS 上限（可选，0=不限）" title="QPS 限流（可选第三维）" />
         <input v-model.trim="newAllowed" class="inp" placeholder="模型白名单（ENT，逗号分隔；空=不限）" />
         <button class="btn btn-cyan" type="submit">创建租户</button>
       </form>
@@ -59,19 +61,21 @@ curl {{ apiBase }}/chat/completions \
       <p v-if="error" class="err">{{ error }}</p>
       <table class="tbl">
         <thead>
-          <tr><th>租户</th><th>QPS 上限</th><th>模型白名单</th><th>累计 TOKENS</th><th>创建时间</th><th style="width:140px"></th></tr>
+          <tr><th>租户</th><th>TPM</th><th>并发</th><th>QPS</th><th>模型白名单</th><th>累计 TOKENS（入/出）</th><th>创建时间</th><th style="width:140px"></th></tr>
         </thead>
         <tbody>
           <tr v-for="t in tenants" :key="t.tenant_id">
             <td class="mono cyan">{{ t.tenant_id }}</td>
-            <td class="mono">{{ t.qps_limit || '-' }}</td>
+            <td class="mono">{{ +t.tpm_limit > 0 ? t.tpm_limit : '∞' }}</td>
+            <td class="mono">{{ +t.concurrency_limit > 0 ? t.concurrency_limit : '∞' }}</td>
+            <td class="mono">{{ +t.qps_limit > 0 ? t.qps_limit : '∞' }}</td>
             <td class="mono" style="font-size:11px">{{ t.allowed_models || '不限' }}
               <button class="mini-btn" @click="editAllowed(t)">编辑</button></td>
-            <td class="mono">{{ t.tokens_total || '0' }}</td>
+            <td class="mono">{{ t.tokens_total || '0' }}<span class="dim" style="font-size:10px">（{{ t.tokens_in_total || '0' }}/{{ t.tokens_out_total || '0' }}）</span></td>
             <td class="mono dim">{{ t.created ? new Date(+t.created * 1000).toLocaleString() : '-' }}</td>
             <td><button class="mini-btn danger" @click="del(t.tenant_id)">删除</button></td>
           </tr>
-          <tr v-if="!tenants.length"><td colspan="6" class="empty">暂无租户</td></tr>
+          <tr v-if="!tenants.length"><td colspan="8" class="empty">暂无租户</td></tr>
         </tbody>
       </table>
     </div>
@@ -85,7 +89,9 @@ import { api } from '../api/client'
 
 const tenants = ref<any[]>([])
 const newId = ref('')
-const newQps = ref(10)
+const newQps = ref(0)
+const newTpm = ref(0)
+const newConc = ref(0)
 const newAllowed = ref('')
 const createdKey = ref('')
 const createdId = ref('')
@@ -115,7 +121,8 @@ async function create() {
   error.value = ''; createdKey.value = ''
   try {
     const d = await api.createTenant({
-      tenant_id: newId.value, qps_limit: newQps.value,
+      tenant_id: newId.value, qps_limit: newQps.value || 0,
+      tpm_limit: newTpm.value || 0, concurrency_limit: newConc.value || 0,
       allowed_models: newAllowed.value.split(/[,，]/).map((s: string) => s.trim()).filter(Boolean)
     })
     createdKey.value = d.api_key; createdId.value = d.tenant_id

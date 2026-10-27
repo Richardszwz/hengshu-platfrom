@@ -28,7 +28,9 @@ async def list_tenants(r=Depends(deps.get)) -> dict:
 
 class TenantCreateReq(BaseModel):
     tenant_id: str = Field(pattern=r"^[a-z0-9][a-z0-9_-]{1,31}$")
-    qps_limit: int = Field(default=10, ge=1, le=10000)
+    qps_limit: int = Field(default=0, ge=0, le=100000)        # 可选第三维，默认不启用（T4）
+    tpm_limit: int = Field(default=0, ge=0, le=100_000_000)   # token/min，0=不限
+    concurrency_limit: int = Field(default=0, ge=0, le=10000) # 并发数，0=不限
     allowed_models: list[str] = []   # ENT 模型白名单：空=不限；router 过滤非授权实例
 
 
@@ -42,8 +44,12 @@ async def create_tenant(req: TenantCreateReq, r=Depends(deps.get)) -> dict:
     api_key = f"hs-tnt-{secrets.token_urlsafe(24)}"
     await r.hset(key, mapping={
         "qps_limit": str(req.qps_limit),
+        "tpm_limit": str(req.tpm_limit),
+        "concurrency_limit": str(req.concurrency_limit),
         "api_key": api_key,               # 展示一次；哈希存储 P2
         "tokens_total": "0",
+        "tokens_in_total": "0",
+        "tokens_out_total": "0",
         "allowed_models": ",".join(req.allowed_models),
         "created": str(int(time.time())),
     })
@@ -54,7 +60,9 @@ async def create_tenant(req: TenantCreateReq, r=Depends(deps.get)) -> dict:
 
 
 class TenantUpdateReq(BaseModel):
-    qps_limit: int | None = Field(default=None, ge=1, le=10000)
+    qps_limit: int | None = Field(default=None, ge=0, le=100000)
+    tpm_limit: int | None = Field(default=None, ge=0, le=100_000_000)
+    concurrency_limit: int | None = Field(default=None, ge=0, le=10000)
     allowed_models: list[str] | None = None
 
 
@@ -66,6 +74,10 @@ async def update_tenant(tenant_id: str, req: TenantUpdateReq, r=Depends(deps.get
     mapping: dict[str, str] = {}
     if req.qps_limit is not None:
         mapping["qps_limit"] = str(req.qps_limit)
+    if req.tpm_limit is not None:
+        mapping["tpm_limit"] = str(req.tpm_limit)
+    if req.concurrency_limit is not None:
+        mapping["concurrency_limit"] = str(req.concurrency_limit)
     if req.allowed_models is not None:
         if req.allowed_models:
             await require_engine_cap("tenant_isolation")(r)

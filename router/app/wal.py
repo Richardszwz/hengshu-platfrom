@@ -60,9 +60,13 @@ class UsageWal:
             tid = row.get("tid", "")
             if not rid or not tid or total <= 0:
                 continue                       # 坏行丢弃（不留 leftover，防死循环）
-            # SADD 判重：0=已补过 → 跳过（幂等）；1=本次新补 → 计数
+            # SADD 判重：0=已补过 → 跳过（幂等）；1=本次新补 → 三字段同写（in/out 拆分+旧字段兼容）
             if await r.sadd("hs:wal:applied", rid) == 1:
-                await r.hincrby(f"hs:tenant:{tid}", "tokens_total", total)
+                async with r.pipeline() as p:
+                    p.hincrby(f"hs:tenant:{tid}", "tokens_in_total", int(row.get("prompt_tokens") or 0))
+                    p.hincrby(f"hs:tenant:{tid}", "tokens_out_total", int(row.get("completion_tokens") or 0))
+                    p.hincrby(f"hs:tenant:{tid}", "tokens_total", total)
+                    await p.execute()
                 applied += 1
         if leftover:
             tmp = self.path + ".tmp"

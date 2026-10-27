@@ -94,7 +94,9 @@ async def auth_tenant(ctx: dict) -> dict:
         allowed = {m.strip() for m in (t.get("allowed_models") or "").split(",") if m.strip()}
         ctx.update(tid=tid, tenant=t.get("name", tid),
                    qps_limit=int(t.get("qps_limit", "0")), checked=True,
-                   allowed_models=allowed)
+                   allowed_models=allowed,
+                   tpm_limit=int(t.get("tpm_limit", "0") or 0),
+                   concurrency_limit=int(t.get("concurrency_limit", "0") or 0))
         _auth_cache.put(f"tok:{token}", ctx)   # 成功即缓存（降级期兜底）
         return ctx
     except (RedisError, OSError) as e:
@@ -125,21 +127,108 @@ async def _rate_ok(tid: str, limit: int) -> bool:
         return True
 
 
+# ---------- T4 双维限流：TPM（token/min）+ 并发数；QPS 退居可选第三维 ----------
+_CONC_LOCAL: dict[str, int] = {}     # Redis 降级时的进程内并发计数兜底
+
+
+async def _tpm_check(tid: str, limit: int, est_in_tokens: int) -> tuple[bool, float]:
+    """TPM 滑窗（60s）：窗口内已计 tokens + 本请求输入估算 ≤ limit 才放行。
+    返回 (ok, retry_after_s)。滞后口径：输出 tokens 完成后才计入（业界同）。Redis 挂=放行。"""
+    from redis.exceptions import RedisError
+    now = time.time()
+    key = f"hs:tpm:{tid}"
+    try:
+        async with redis().pipeline() as p:
+            p.zremrangebyscore(key, 0, now - 60)
+            p.zrange(key, 0, -1)
+            _, members = await p.execute()
+        used = sum(int(m.rsplit(":", 1)[1]) for m in members)   # member = {uuid}:{tokens}
+        if used + est_in_tokens <= limit:
+            return True, 0.0
+        # retry_after：窗口内最早一条记录的到期时间
+        oldest = await redis().zrange(key, 0, 0, withscores=True)
+        wait = max(1.0, (oldest[0][1] + 60 - now)) if oldest else 60.0
+        return False, round(wait, 1)
+    except (RedisError, OSError):
+        return True, 0.0
+
+
+async def _tpm_record(tid: str, total: int) -> None:
+    """请求完成后计入 TPM 窗口（member 带 tokens 数，检查期求和）。"""
+    if not tid or total <= 0:
+        return
+    from redis.exceptions import RedisError
+    try:
+        now = time.time()
+        async with redis().pipeline() as p:
+            p.zadd(f"hs:tpm:{tid}", {f"{uuid.uuid4().hex[:10]}:{total}": now})
+            p.expire(f"hs:tpm:{tid}", 120)
+            await p.execute()
+    except (RedisError, OSError):
+        pass                                                # 降级：TPM 计量丢失可接受
+
+
+async def _conc_acquire(tid: str, limit: int) -> bool:
+    """并发占位：redis INCR 集中计数（多副本一致）；Redis 挂 → 进程内 dict 兜底。"""
+    from redis.exceptions import RedisError
+    try:
+        key = f"hs:conc:{tid}"
+        async with redis().pipeline() as p:
+            p.incr(key)
+            p.expire(key, 600)              # 防 DECR 泄漏：键 10min 无活动自清
+            cur, _ = await p.execute()
+        if cur > limit:
+            await redis().decr(key)         # 超限 → 回退占位
+            return False
+        return True
+    except (RedisError, OSError):
+        cur = _CONC_LOCAL.get(tid, 0) + 1
+        _CONC_LOCAL[tid] = cur
+        if cur > limit:
+            _CONC_LOCAL[tid] = cur - 1
+            return False
+        return True
+
+
+async def _conc_release(tid: str) -> None:
+    """并发释放（请求结束必调——非流式 return 前 / 流式 footer finally / 502 前）。"""
+    from redis.exceptions import RedisError
+    try:
+        await redis().decr(f"hs:conc:{tid}")
+    except (RedisError, OSError):
+        pass
+    if _CONC_LOCAL.get(tid, 0) > 0:         # 本地兜底计数同步释放（正常路径本地为 0 不动）
+        _CONC_LOCAL[tid] -= 1
+
+
+def _429(msg: str, dimension: str, retry_after: float) -> HTTPException:
+    """结构化 429：响应体带 retry_after 与建议维度（任务书 T4 口径）。"""
+    return HTTPException(429, detail={
+        "message": msg, "type": "rate_limit",
+        "dimension": dimension, "retry_after": retry_after})
+
+
 async def _record_usage(tid: str, usage: dict, request_id: str = "") -> None:
-    """计量：usage {prompt_tokens, completion_tokens} → hs:tenant:{tid}.tokens_total。
+    """计量：usage {prompt_tokens, completion_tokens} → 三字段同写：
+    tokens_in_total / tokens_out_total（拆分，内部结算口径）+ tokens_total（=in+out，旧字段兼容）。
     Redis 降级：写本地 WAL（按行 JSON），恢复后后台幂等补写（request_id 去重）。"""
     if not tid or not usage:
         return
     from redis.exceptions import RedisError
-    total = int(usage.get("prompt_tokens") or 0) + int(usage.get("completion_tokens") or 0)
-    if total <= 0:
+    pt = int(usage.get("prompt_tokens") or 0)
+    ct = int(usage.get("completion_tokens") or 0)
+    if pt + ct <= 0:
         return
     try:
-        await redis().hincrby(f"hs:tenant:{tid}", "tokens_total", total)
+        async with redis().pipeline() as p:
+            p.hincrby(f"hs:tenant:{tid}", "tokens_in_total", pt)
+            p.hincrby(f"hs:tenant:{tid}", "tokens_out_total", ct)
+            p.hincrby(f"hs:tenant:{tid}", "tokens_total", pt + ct)   # 旧字段兼容（console/前端在读）
+            await p.execute()
     except (RedisError, OSError):
         if _wal is not None:
             _wal.append(request_id or uuid.uuid4().hex, tid, usage)
-            log.warning("usage_degraded: 计量落 WAL（%s +%d tokens）", tid, total)
+            log.warning("usage_degraded: 计量落 WAL（%s +%d tokens）", tid, pt + ct)
 
 
 # ---------- 前缀亲和（ENT affinity，Dynamo KV-aware 思路的轻量版） ----------
@@ -219,7 +308,7 @@ async def images(req: ImageReq, ctx: dict = Depends(auth)) -> Response:
     if not await _has_image_route():
         raise HTTPException(403, "图像生成路由为 PRO/ENT 引擎能力（当前 STD）——升级 License 后开通")
     if ctx["qps_limit"] > 0 and not await _rate_ok(ctx["tid"], ctx["qps_limit"]):
-        raise HTTPException(429, f"tenant '{ctx['tenant']}' QPS limit exceeded ({ctx['qps_limit']}/s)")
+        raise _429(f"租户 '{ctx['tenant']}' QPS 超限（{ctx['qps_limit']}/s）", "qps", 1.0)
     pool = await registry.image_instances(req.model)
     # 租户白名单同样约束图像服务
     allowed = ctx.get("allowed_models") or set()
@@ -430,9 +519,6 @@ async def chat(req: ChatReq, request: Request,
                x_type: str | None = Header(default=None),
                ctx: dict = Depends(auth)) -> Response:
     ctx = await auth_tenant(ctx)
-    # 租户 QPS 限流（admin key 无限额）
-    if ctx["qps_limit"] > 0 and not await _rate_ok(ctx["tid"], ctx["qps_limit"]):
-        raise HTTPException(429, f"tenant '{ctx['tenant']}' QPS limit exceeded ({ctx['qps_limit']}/s)")
     sid = x_session_id or req.session_id or uuid.uuid4().hex
     request_id = uuid.uuid4().hex          # 计量 WAL 幂等去重键
     from redis.exceptions import RedisError
@@ -500,6 +586,30 @@ async def chat(req: ChatReq, request: Request,
                                      f"'{model}'（白名单: {', '.join(sorted(allowed))}）")
         # 白名单兜底后对外模型名以实际实例为准
         model = candidates[0].model if model in ("", "auto", "*") else model
+
+    # 租户限流（T4 双维：TPM + 并发；QPS 保留为可选第三维，默认不启用；admin key 无限额）
+    # 位置刻意在「候选确定之后、上游调用之前」：早期 503/403 分支不占并发位，无泄漏路径。
+    conc_held = False
+    tid0 = ctx["tid"]
+    if tid0:
+        cl = ctx.get("concurrency_limit", 0)
+        if cl > 0:
+            conc_held = await _conc_acquire(tid0, cl)
+            if not conc_held:
+                raise _429(f"租户 '{ctx['tenant']}' 并发超限（上限 {cl}）——稍后重试",
+                           "concurrency", 2.0)
+        if ctx.get("tpm_limit", 0) > 0:
+            est_in = max(1, sum(len(_msg_text(m.get("content"))) for m in req.messages) // 4)
+            ok, wait = await _tpm_check(tid0, ctx["tpm_limit"], est_in)
+            if not ok:
+                if conc_held:
+                    await _conc_release(tid0)
+                raise _429(f"租户 '{ctx['tenant']}' TPM 超限（{ctx['tpm_limit']} tokens/min）",
+                           "tpm", wait)
+        if ctx["qps_limit"] > 0 and not await _rate_ok(tid0, ctx["qps_limit"]):
+            if conc_held:
+                await _conc_release(tid0)
+            raise _429(f"租户 '{ctx['tenant']}' QPS 超限（{ctx['qps_limit']}/s）", "qps", 1.0)
 
     bound = await sessions.get_binding(sid)
     # 粘性校验：绑定写的是真实落点模型（auto 接入也会绑定具体模型）——
@@ -574,10 +684,17 @@ async def chat(req: ChatReq, request: Request,
                 body = json.loads(resp)
                 body["session_id"] = sid
                 body["instance"] = inst.inst_id
-                await _record_usage(ctx["tid"], body.get("usage"), request_id)
+                usage0 = body.get("usage")
+                await _record_usage(tid0, usage0, request_id)
+                if usage0:
+                    await _tpm_record(tid0, int(usage0.get("prompt_tokens") or 0)
+                                      + int(usage0.get("completion_tokens") or 0))
+                if conc_held:
+                    await _conc_release(tid0)
                 return JSONResponse(body, headers=degraded_hdr)
             return StreamingResponse(
-                _sse_with_footer(resp, sid, inst.inst_id, ctx["tid"], request_id),
+                _sse_with_footer(resp, sid, inst.inst_id, tid0, request_id,
+                                 conc_tid=tid0 if conc_held else ""),
                 media_type="text/event-stream",
                 headers=degraded_hdr,
             )
@@ -591,6 +708,8 @@ async def chat(req: ChatReq, request: Request,
             payload["messages"] = hist + req.messages if hist else req.messages
             continue
 
+    if conc_held:                        # 重试全灭：并发占位必须还（防泄漏）
+        await _conc_release(tid0)
     raise HTTPException(502, f"all instances failed. last: {last_err}")
 
 
@@ -655,7 +774,8 @@ class _SSE:
             await self.client.aclose()
 
 
-async def _sse_with_footer(sse: _SSE, sid: str, inst_id: str, tid: str = "", request_id: str = ""):
+async def _sse_with_footer(sse: _SSE, sid: str, inst_id: str, tid: str = "",
+                           request_id: str = "", conc_tid: str = ""):
     usage_seen: dict = {}
     if sse.head:                       # 预读的首 chunk 先吐（计量也扫）
         chunks = [sse.head]
@@ -686,6 +806,13 @@ async def _sse_with_footer(sse: _SSE, sid: str, inst_id: str, tid: str = "", req
         yield f"data: {json.dumps(err, ensure_ascii=False)}\n\n"
         yield "data: [DONE]\n\n"
         return
+    finally:
+        # T4 释放路径：并发占位必还 + TPM 滞后计量（有 usage 才计）
+        if conc_tid:
+            await _conc_release(conc_tid)
+        if usage_seen:
+            await _tpm_record(tid, int(usage_seen.get("prompt_tokens") or 0)
+                              + int(usage_seen.get("completion_tokens") or 0))
     if usage_seen:
         await _record_usage(tid, usage_seen, request_id)
     yield f"data: {json.dumps({'hengshu_meta': {'session_id': sid, 'instance': inst_id}})}\n\n"
