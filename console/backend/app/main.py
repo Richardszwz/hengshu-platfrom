@@ -31,6 +31,10 @@ app = FastAPI(title="衡枢 Console", version="0.1.0")
 @app.on_event("startup")
 async def _startup() -> None:
     deps.init(settings.redis_url)
+    # T5：凭证主密钥未配置（HENGSHU_CRED_KEY / HENGSHU_CRED_KEY_FILE 均未设置
+    # 且仍用内置 dev 默认值）→ 启动即报错，不静默降级
+    from .crypto import assert_key_configured
+    assert_key_configured()
     # 多用户：用户库为空时从 env 哈希种子 admin（幂等）
     from . import users_store
     from .api.settings_api import get_admin_hash

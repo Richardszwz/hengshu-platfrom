@@ -51,6 +51,7 @@ jobs:
         env:
           REDIS_URL: redis://localhost:6379/0
           ADMIN_PASSWORD_HASH: ${{ secrets.CI_ADMIN_HASH }}
+          HENGSHU_CRED_INSECURE_DEV: "1"   # CI 显式声明使用内置 dev 凭证密钥（T5 不静默降级）
 
   frontend-build:
     runs-on: ubuntu-latest

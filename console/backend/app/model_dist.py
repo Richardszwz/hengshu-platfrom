@@ -15,7 +15,7 @@ import time
 import asyncssh
 import httpx
 
-from .crypto import decrypt
+from .crypto import use_credential
 from .keys import CRED_PREFIX, NODE_PREFIX
 
 log = logging.getLogger("hengshu.model_dist")
@@ -95,7 +95,7 @@ async def _cred(r, nid: str) -> tuple[str, int, str, dict]:
     blob = await r.get(f"{CRED_PREFIX}{nid}")
     if not conn.get("host") or not blob:
         raise RuntimeError(f"节点 {nid} 无连接信息/凭证")
-    secret = decrypt(blob)
+    secret = await use_credential(r, blob, nid, "模型跨机拷贝", who="system")
     kw: dict = {"known_hosts": None, "login_timeout": 15}
     if secret.startswith("-----BEGIN"):
         kw["client_keys"] = [asyncssh.import_private_key(secret)]

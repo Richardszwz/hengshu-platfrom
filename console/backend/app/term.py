@@ -21,7 +21,7 @@ from redis.asyncio import Redis
 
 from . import deps, hooks, users_store
 from .config import settings
-from .crypto import decrypt
+from .crypto import use_credential
 from .keys import CRED_PREFIX
 from .security import require_role
 
@@ -117,7 +117,7 @@ async def term_ws(ws: WebSocket) -> None:
         await ws.close()
         return
     try:
-        secret = decrypt(blob)
+        secret = await use_credential(r, blob, node_id, "Web 终端连接", who=user)
         username = conn_meta.get("username", "root")
         if "PRIVATE KEY" in secret:
             connect_kw = {"username": username,

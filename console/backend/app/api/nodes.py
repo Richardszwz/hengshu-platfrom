@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
 from .. import deps, hooks
-from ..crypto import decrypt, encrypt
+from ..crypto import encrypt, use_credential
 from ..keys import CRED_PREFIX, INST_PREFIX, NODE_PREFIX
 from ..license_guard import check_node_cap, require_active_base
 from ..security import current_user, require_role
@@ -126,7 +126,8 @@ async def add_node(req: NodeAddReq, r=Depends(deps.get)) -> dict:
 
 
 @router.post("/{node_id}/install", dependencies=[Depends(require_role("operator")), Depends(require_active_base)])
-async def install_node(node_id: str, req: NodeAddReq, r=Depends(deps.get)) -> dict:
+async def install_node(node_id: str, req: NodeAddReq, r=Depends(deps.get),
+                       user: str = Depends(current_user)) -> dict:
     """存凭证 → SSH 推送安装 Agent 容器 → 心跳自动上线。"""
     from .. import ssh_installer
     from ..config import settings
@@ -147,7 +148,7 @@ async def install_node(node_id: str, req: NodeAddReq, r=Depends(deps.get)) -> di
         blob = await r.get(f"{CRED_PREFIX}{node_id}")
         if not blob:
             raise HTTPException(400, "password or private_key required")
-        cred = decrypt(blob)
+        cred = await use_credential(r, blob, node_id, "重装复用已存凭证", who=user)
         if "PRIVATE KEY" in cred:
             req = req.model_copy(update={"private_key": cred, "password": None})
         else:
@@ -229,14 +230,14 @@ async def _evt(r, level: str, msg: str) -> None:
     await pipe.execute()
 
 
-async def _ssh_connect(r, node_id: str):
-    """从 hs:conn + hs:cred 解密凭证建立 SSH 连接（用完由调用方 async with 管理）。"""
+async def _ssh_connect(r, node_id: str, action: str = "SSH 直连", who: str = "system"):
+    """从 hs:conn + hs:cred 解密凭证建立 SSH 连接（用完由调用方 async with 管理；使用即审计）。"""
     import asyncssh
     conn = await r.hgetall(f"hs:conn:{node_id}")
     blob = await r.get(f"{CRED_PREFIX}{node_id}")
     if not conn.get("host") or not blob:
         raise HTTPException(400, f"节点 {node_id} 无连接档案/凭证，无法 SSH")
-    secret = decrypt(blob)
+    secret = await use_credential(r, blob, node_id, action, who=who)
     kw: dict = {"host": conn["host"], "port": int(conn.get("port", 22)),
                 "username": conn.get("username", "root"), "known_hosts": None,
                 "connect_timeout": 10}
@@ -253,7 +254,7 @@ async def restart_docker(node_id: str, r=Depends(deps.get)) -> dict:
     """重启节点 Docker 守护进程（hengshu 容器均带 --restart unless-stopped，会自动回场）。"""
     await _evt(r, "INFO", f"node ▸ {node_id} 重启 Docker 服务（运行中容器将短暂中断，自动回场）…")
     try:
-        async with await _ssh_connect(r, node_id) as c:
+        async with await _ssh_connect(r, node_id, action="节点运维操作") as c:
             # systemctl 优先，service 兜底；setsid 挂后台——连接可能随 docker 停止而断
             out = await c.run(
                 "sudo -n sh -c 'setsid systemctl restart docker >/dev/null 2>&1 || "
@@ -273,7 +274,7 @@ async def _cleanup_node_host(r, node_id: str) -> dict:
     """删除节点时真机清理：kill 所有 hengshu 相关容器 + 清数据卷 + 清镜像暂存。返回清理报告。"""
     report: dict = {"cleaned": [], "errors": []}
     try:
-        async with await _ssh_connect(r, node_id) as c:
+        async with await _ssh_connect(r, node_id, action="节点运维操作") as c:
             out = await c.run(
                 "names=$(docker ps -a --format '{{.Names}}' | grep -E '^(hs-|hengshu-)' || true); "
                 "echo \"found:$names\"; "
@@ -448,7 +449,7 @@ async def ssh_mesh(req: SshMeshIn, r=Depends(deps.get)) -> dict:
         blob = await r.get(f"{CRED_PREFIX}{nid}")
         if not conn.get("host") or not blob:
             raise HTTPException(400, f"节点 {nid} 无连接信息/凭证")
-        secret = decrypt(blob)
+        secret = await use_credential(r, blob, nid, "节点间免密互通", who="system")
         kw = {"known_hosts": None, "login_timeout": 15}
         if secret.startswith("-----BEGIN"):
             kw["client_keys"] = [asyncssh.import_private_key(secret)]
