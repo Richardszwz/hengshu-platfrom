@@ -203,4 +203,14 @@ async def ensure_model(r, node: str, model: str, repo: str = "") -> str:
                                   "name": model})
         if resp.status_code != 200:
             raise RuntimeError(f"在线拉取受理失败: {resp.text[:200]}")
-    return "download"
+    # 受理≠完成：轮询直到模型完整（config/权重齐）才许启动——否则容器起来必崩
+    # （S3 实测：受理即下发启动 → 下载到一半容器崩溃循环）
+    import asyncio as _aio
+    deadline = time.time() + 90 * 60          # 大模型 90 分钟封顶
+    while time.time() < deadline:
+        await _aio.sleep(20)
+        have = [m for m in await node_models(r, node) if not m.endswith(".hs-part")]
+        if model in have:
+            await _emit(r, "OK", f"model ▸ {node} 在线拉取完成且校验完整 → 下发启动", node=node)
+            return "download"
+    raise RuntimeError(f"{node} 在线拉取 {model} 90 分钟未完成——看节点系统日志确认下载状态")
