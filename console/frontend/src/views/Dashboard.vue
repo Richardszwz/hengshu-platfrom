@@ -373,15 +373,22 @@ function renderCharts() {
   })
 
   // 模型用量三层重叠：底蓝=累计总 tokens，中橙=24h，上绿=每秒 tok/s——同宽完全重叠从左往右，z 序绿>橙>蓝
-  // 量纲差大（累计 ≫ 24h ≫ 每秒）→ log 轴保三层可见；0 值垫 0.5（轴 min 0.4，必须 <垫值否则绿层被裁）
+  // 量纲差大（累计 ≫ 24h ≫ 每秒）→ 数据 log10 变换 + 线性轴（bar 从 0 起贴左缘——ECharts log 轴 bar 基线固定=1 贴不了）；
+  // 0 值不画（null）；刻度标签显示还原值（1/10/100/1k/10k/100k/1M）
   const mu = (s.model_usage || []) as any[]
   const mNames = mu.map((x: any) => x.model)
   const lay = (key: string, color: string, name: string) => ({
     name, type: 'bar', barGap: '-100%', barWidth: 12,
     itemStyle: { color, opacity: 0.85, borderRadius: 2 },
-    data: mu.map((x: any) => (x[key] || 0) > 0 ? x[key] : null),   // 0 不画（null），不再垫 0.5（0 画成小条是假数据）
+    data: mu.map((x: any) => (x[key] || 0) > 0 ? Math.log10(x[key]) : null),
     z: key === 'total' ? 1 : (key === 'd24' ? 2 : 3),
   })
+  const fmtTick = (v: number) => {
+    const n = Math.pow(10, v)
+    if (n >= 1e6) return (n / 1e6) + 'M'
+    if (n >= 1e3) return (n / 1e3) + 'k'
+    return String(Math.round(n * 10) / 10)
+  }
   ensureChart('model', elModel.value)?.setOption({
     grid: { left: 8, right: 44, top: 22, bottom: 26, containLabel: true },
     legend: { top: 0, textStyle: { color: AXIS.label, fontSize: 10 }, itemWidth: 10, itemHeight: 8 },
@@ -390,7 +397,8 @@ function renderCharts() {
         const x = mu[p.dataIndex]
         return `${x.model}<br/>累计 ${x.total}<br/>24h ${x.d24}<br/>每秒 ${x.tps} tok/s`
       } },
-    xAxis: { type: 'log', min: 0.1, ...baseAxis },
+    xAxis: { type: 'value', min: -1, ...baseAxis,
+      axisLabel: { ...baseAxis.axisLabel, formatter: fmtTick } },
     yAxis: { type: 'category', data: mNames, ...baseAxis },
     series: [
       lay('total', '#0077ff', '累计'),
