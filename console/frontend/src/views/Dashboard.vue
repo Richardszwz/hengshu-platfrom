@@ -379,7 +379,7 @@ function renderCharts() {
   const lay = (key: string, color: string, name: string) => ({
     name, type: 'bar', barGap: '-100%', barWidth: 12,
     itemStyle: { color, opacity: 0.85, borderRadius: 2 },
-    data: mu.map((x: any) => Math.max(x[key] || 0, 0.5)),
+    data: mu.map((x: any) => (x[key] || 0) > 0 ? x[key] : null),   // 0 不画（null），不再垫 0.5（0 画成小条是假数据）
     z: key === 'total' ? 1 : (key === 'd24' ? 2 : 3),
   })
   ensureChart('model', elModel.value)?.setOption({
