@@ -112,7 +112,7 @@
             <div class="hse-nums">
               <div class="hse-num"><b class="mono">{{ hse.total }}</b><span>决策总数</span></div>
               <div class="hse-num"><b class="mono cyan">{{ Math.round(hse.hit_rate * 100) }}%</b><span>规则命中率</span></div>
-              <div class="hse-num"><b class="mono" :class="{ warn: hse.shadow > 0 }">{{ hse.shadow }}</b><span>影子命中（只记录未执行）</span></div>
+              <div class="hse-num" v-if="hse.shadow > 0"><b class="mono warn">{{ hse.shadow }}</b><span>影子命中（只记录未执行）</span></div>
             </div>
             <div class="hse-rules">
               <div v-for="r in hse.rules.slice(0, 5)" :key="r.rule_name" class="hse-rule-row">
