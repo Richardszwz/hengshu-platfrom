@@ -84,7 +84,7 @@
         </div>
       </div>
 
-      <!-- 图区 B：TTFT / 模型吞吐 / 会话分布（三等列） -->
+      <!-- 图区 B：TTFT / 模型吞吐 / 会话分布 / 租户分布（四等列） -->
       <div class="grid-b">
         <div class="panel corner">
           <div class="p-title">TTFT 延迟 <span class="sub">ms · AVG</span></div>
@@ -97,6 +97,10 @@
         <div class="panel corner">
           <div class="p-title">会话分布 <span class="sub">BY MODEL</span></div>
           <div ref="elSess" id="chSess" class="chart"></div>
+        </div>
+        <div class="panel corner">
+          <div class="p-title">租户分布 <span class="sub">BY TOKENS</span></div>
+          <div ref="elTenant" id="chTenant" class="chart"></div>
         </div>
       </div>
 
@@ -230,6 +234,7 @@ const elGauge = shallowRef<HTMLElement>()
 const elTtft = shallowRef<HTMLElement>()
 const elModel = shallowRef<HTMLElement>()
 const elSess = shallowRef<HTMLElement>()
+const elTenant = shallowRef<HTMLElement>()
 const elNodeDetail = shallowRef<HTMLElement>()
 
 const charts = new Map<string, echarts.ECharts>()
@@ -297,7 +302,7 @@ const baseAxis = {
   splitLine: { lineStyle: { color: AXIS.split, type: 'dashed' } },
   axisTick: { show: false }
 }
-const CY = '#00e5ff', GR = '#2dffa8', AM = '#ffb545', VI = '#8a7bff'
+const CY = '#00e5ff', GR = '#2dffa8', AM = '#ffb545', VI = '#8a7bff', RD = '#ff5c7a'
 const TIP = {
   trigger: 'axis',
   backgroundColor: 'rgba(5,16,30,.92)', borderColor: AXIS.line,
@@ -385,6 +390,30 @@ function renderCharts() {
       itemStyle: { borderRadius: [0, 3, 3, 0] },
       label: { show: true, position: 'right', color: AXIS.label, fontFamily: 'Rajdhani', fontSize: 12 },
       showBackground: true, backgroundStyle: { color: 'rgba(255,255,255,.03)' }
+    }]
+  })
+
+  // 租户分布（按 tokens_total；零用量租户计入「零用量」提示行不进图——有数据才显示扇区）
+  const tusage = (s.tenant_usage || []) as any[]
+  const tColors = [AM, CY, GR, VI, RD]
+  const tWithVal = tusage.filter((t: any) => t.tokens_total > 0)
+  const tZero = tusage.length - tWithVal.length
+  const tCenter = {
+    show: true, position: 'center',
+    formatter: `{a|${tWithVal.length}}\\n{b|活跃租户${tZero ? ` · ${tZero}零用量` : ''}}`,
+    rich: { a: { color: '#fff', fontSize: 30, fontFamily: 'Rajdhani', fontWeight: 700 }, b: { color: AXIS.label, fontSize: 11, padding: [4, 0, 0, 0] } }
+  }
+  ensureChart('tenant', elTenant.value)?.setOption({
+    tooltip: { ...TIP, trigger: 'item',
+      formatter: (p: any) => `${p.name}<br/>tokens: ${p.value}（入 ${p.data.in} / 出 ${p.data.out}） ${p.percent}%` },
+    legend: { bottom: 0, textStyle: { color: AXIS.label, fontSize: 11 }, itemWidth: 10, itemHeight: 10, show: tWithVal.length > 0 },
+    series: [{
+      type: 'pie', radius: ['52%', '74%'], center: ['50%', '44%'],
+      itemStyle: { borderColor: '#040a14', borderWidth: 3, borderRadius: 4 },
+      label: tCenter,
+      data: tWithVal.map((t: any, i: number) => ({ value: t.tokens_total, name: t.tenant,
+        in: t.tokens_in, out: t.tokens_out,
+        itemStyle: { color: tColors[i % tColors.length] } }))
     }]
   })
 
@@ -597,7 +626,7 @@ onUnmounted(() => {
 .gl-item .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
 .chart-box { height: 180px; }
 .chart-box.tall { height: 220px; }
-.grid-b { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.grid-b { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
 /* HSE 决策面板 */
 .grid-hse { margin-top: 12px; }
 .hse-wrap { display: flex; gap: 24px; padding: 12px 16px 16px; align-items: stretch; }

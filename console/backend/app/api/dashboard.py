@@ -54,6 +54,26 @@ async def _sess_by_model(r) -> dict[str, int]:
     return out
 
 
+async def _tenant_usage(r) -> list[dict]:
+    """租户用量分布（T4 拆分口径：total + in/out）。零用量租户也列（刚建的租户可见），
+    按 tokens_total 降序。"""
+    keys = await r.keys("hs:tenant:*")
+    if not keys:
+        return []
+    rows = await _hgetall_many(r, keys)
+    out = []
+    for k, h in zip(keys, rows, strict=False):
+        tid = k.removeprefix("hs:tenant:")
+        out.append({
+            "tenant": h.get("name") or tid,
+            "tokens_total": int(h.get("tokens_total") or 0),
+            "tokens_in": int(h.get("tokens_in_total") or 0),
+            "tokens_out": int(h.get("tokens_out_total") or 0),
+        })
+    out.sort(key=lambda x: -x["tokens_total"])
+    return out
+
+
 @router.get("/summary")
 async def summary(r=Depends(deps.get)) -> dict:
     """集群级 KPI：节点/实例/会话数 + 加权 GPU/VRAM + 事件流。"""
@@ -116,6 +136,7 @@ async def summary(r=Depends(deps.get)) -> dict:
         "ttft_avg": wavg("m_ttft"),
         "tokens_per_s_total": round(sum(float(h.get("m_tps", 0)) for h in running), 1),
         "sess_by_model": await _sess_by_model(r),
+        "tenant_usage": await _tenant_usage(r),
         "agent_addrs": agent_addrs,
         "node_gpus": node_gpus,
         "events": events,
