@@ -390,7 +390,7 @@ function renderCharts() {
         const x = mu[p.dataIndex]
         return `${x.model}<br/>累计 ${x.total}<br/>24h ${x.d24}<br/>每秒 ${x.tps} tok/s`
       } },
-    xAxis: { type: 'log', min: 0.4, ...baseAxis },
+    xAxis: { type: 'log', min: 0.1, ...baseAxis },
     yAxis: { type: 'category', data: mNames, ...baseAxis },
     series: [
       lay('total', '#0077ff', '累计'),
