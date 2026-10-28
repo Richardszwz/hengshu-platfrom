@@ -372,13 +372,12 @@ function renderCharts() {
     }]
   })
 
-  // 模型用量三层重叠：底蓝=累计总 tokens，中橙=24h，上绿=每秒 tok/s
+  // 模型用量三层重叠：底蓝=累计总 tokens，中橙=24h，上绿=每秒 tok/s——同宽完全重叠从左往右，z 序绿>橙>蓝
   // 量纲差大（累计 ≫ 24h ≫ 每秒）→ log 轴保三层可见；0 值垫 0.5（轴 min 0.4，必须 <垫值否则绿层被裁）
-  // 条宽错开（12/8/4）——等值时外层两边露出，层间可辨（纯重叠会同值盖死）
   const mu = (s.model_usage || []) as any[]
   const mNames = mu.map((x: any) => x.model)
-  const lay = (key: string, color: string, name: string, width: number) => ({
-    name, type: 'bar', barGap: '-100%', barWidth: width,
+  const lay = (key: string, color: string, name: string) => ({
+    name, type: 'bar', barGap: '-100%', barWidth: 12,
     itemStyle: { color, opacity: 0.85, borderRadius: 2 },
     data: mu.map((x: any) => Math.max(x[key] || 0, 0.5)),
     z: key === 'total' ? 1 : (key === 'd24' ? 2 : 3),
@@ -394,9 +393,9 @@ function renderCharts() {
     xAxis: { type: 'log', min: 0.4, ...baseAxis },
     yAxis: { type: 'category', data: mNames, ...baseAxis },
     series: [
-      lay('total', '#0077ff', '累计', 14),
-      lay('d24', AM, '24小时', 9),
-      lay('tps', GR, '每秒', 4),
+      lay('total', '#0077ff', '累计'),
+      lay('d24', AM, '24小时'),
+      lay('tps', GR, '每秒'),
     ],
   })
 
