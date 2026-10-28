@@ -6,6 +6,8 @@
 
 A single OpenAI-compatible entry point (VIP :9000) that turns a fleet of heterogeneous GPU inference machines into one managed cluster: score-based scheduling + session affinity + automatic failover, with a web console (:8080), one-command node onboarding, and air-gapped offline delivery via dual-architecture tar packages.
 
+**Current version v1.2.0**
+
 ## Why HENGSHU
 
 Running multiple LLM instances across several GPU servers usually means fragmented endpoints, blind round-robin, broken multi-turn conversations, and manual ops. HENGSHU gives you:
@@ -28,15 +30,15 @@ Running multiple LLM instances across several GPU servers usually means fragment
 | `hse/` | HSE routing engine: keyword/context/structure/semantic(bge-m3)/judge signals, AND/OR logic, α aggressiveness, replay audit | 9100 |
 | `console/` | Admin console (Vue3 HUD): dashboard, nodes (GPU column, stale detection, Docker restart, real cleanup), image registry + auto-distribution, Web terminal (asciinema audit), tenants, rules, audit log, themes | 8080 |
 | `agent/` | Node agent: heartbeat + GPU/KV/window-TTFT metrics + service control (docker/process backends, crash-loop log capture, auto-recovery) | 9100 |
-| `dist/agent-*.tar` | Air-gap deliverables; installer picks x86_64 / aarch64 by `uname -m` | — |
+| `dist/*.tar` | Air-gap deliverables (agent / hse / image-server); installer picks x86_64 / aarch64 by `uname -m` | — |
 
 ## Hardware Support Matrix
 
 | Platform | Arch | GPU telemetry | Status |
 | --- | --- | --- | --- |
-| x86 + NVIDIA PCIe (L4 / RTX 6000 / L40S / H100 PCIe) | amd64 | pynvml (`--gpus all`) | covered by unit + install-path tests |
+| x86 + NVIDIA PCIe (L4 / RTX 5090 D / RTX 6000 / L40S / H100 PCIe) | amd64 | pynvml (`--gpus all`) | **X86-1 in production** (serving Qwen3-8B) |
 | Jetson (Orin family) | arm64 | tegrastats injection; pynvml fallback | parser unit-tested |
-| DGX Spark (GB10 unified memory) | arm64 | pynvml with `/proc/meminfo` fallback | verified on real hardware |
+| DGX Spark (GB10 unified memory) | arm64 | pynvml with `/proc/meminfo` fallback | **verified on real hardware (S1/S3)** — Qwen-Image-2.1 image gen 82s end-to-end |
 
 ## Quick Start (Development)
 
@@ -45,7 +47,7 @@ bash scripts/dev-up.sh           # console :8080 + router :9000 + fakeredis
 cd console/frontend && npm run dev   # optional frontend hot reload
 ```
 
-Login: `admin` / `hengshu-dev` (hash via `scripts/gen_admin_hash.py`). Multi-user roles: `viewer` (read-only) / `operator` (nodes, services, rules, tenants) / `admin` (all + users + Web terminal).
+Login: `admin` / `hengshu-dev` (hash via `scripts/gen_admin_hash.py`). Production deployments must set `HENGSHU_CRED_KEY` (AES-GCM master key for node credentials — startup fails without it; local dev exempts via `HENGSHU_CRED_INSECURE_DEV=1`). Multi-user roles: `viewer` (read-only) / `operator` (nodes, services, rules, tenants) / `admin` (all + users + Web terminal).
 
 ## Adding a Node
 
@@ -55,9 +57,27 @@ Build dual-arch tars: `bash scripts/build-agent-tars.sh` (Docker Desktop + build
 
 ## Tenancy & Routing
 
-- Create a tenant in the console → get an `sk-...` key; the router accepts both the admin key (`ROUTER_API_KEY`) and tenant keys.
-- Over-quota QPS → 429; token usage accumulates at `hs:tenant:{id}.tokens_total`.
+- Create a tenant in the console → get an `hs-tnt-...` key; the router accepts both the admin key (`ROUTER_API_KEY`) and tenant keys.
+- Three-dimension rate limiting: **TPM (tokens/min) + concurrency** as the primary dimensions, QPS optional (off by default); over-quota returns a structured 429 `{dimension, retry_after}`.
+- Metering splits into `tokens_in_total` / `tokens_out_total` (legacy `tokens_total` kept for continuity).
 - Rule routing: client header `X-Type: code` (or `body.type`) rewrites the target model via console rules.
+
+## Service Types
+
+- **chat / embedding / image / custom** service types: image models (diffusers-format, e.g. Qwen-Image) are served directly via `/v1/images/generations`, plus a chat→image streaming bridge (SSE heartbeats while the image generates, result inlined as a staged URL); custom services are onboarded but stay out of the routing pool.
+- **Semantic routing** (PRO/ENT): rule example sentences + bge-m3 embedding KNN — paraphrases hit reliably, decoys don't.
+- **Capability tiers**: STD (keyword/context/structure) → PRO (+semantic/replay/α/image routing) → ENT (+judge/affinity/automation/tenant isolation).
+
+## Benchmark Baseline (Reproducible)
+
+```bash
+scripts/bench-baseline.sh control-up     # 4×vLLM + nginx round-robin control group
+scripts/bench-baseline.sh run-control    # control benchmark (vllm bench serve)
+scripts/bench-baseline.sh run-hengshu    # HENGSHU, same workload
+scripts/bench-baseline.sh report         # one-line comparison
+```
+
+`bench/config.yaml` pins the version matrix and load parameters (model/quantization/concurrency 8–128/input-output lengths/seed 42); results land in `bench/results/{date}-{target}.json` — two consecutive runs agree within 5% on TTFT P95.
 
 ## Webhook
 
@@ -72,6 +92,11 @@ cd console/backend && pytest tests  # 45
 cd hse && pytest app/tests          # 28
 pytest scripts/tests                # 3 (bench baseline tooling)
 ```
+
+## Documentation
+
+- **User Guide**: `docs/USER_GUIDE.md` (Word edition `docs/衡枢HENGSHU-用户指南-v1.2.0.docx`, versioned in lockstep)
+- License issuance: `dist/license-tool` (CLI + GUI, Ed25519 air-gapped activation)
 
 ## License & Editions
 
