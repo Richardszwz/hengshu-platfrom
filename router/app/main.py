@@ -527,7 +527,7 @@ async def chat(req: ChatReq, request: Request,
         # 请求时间戳流（控制台算滑动窗口 QPS——瞬时差分在稀疏流量下恒为 0）
         _r0 = redis()
         await _r0.rpush("hs:stat:reqts", str(time.time()))
-        await _r0.ltrim("hs:stat:reqts", -600, -1)
+        await _r0.ltrim("hs:stat:reqts", -6000, -1)  # 10s 窗 QPS 上限 600/s（原 600 条=60 QPS 天花板，压测必撞）
     except (RedisError, OSError):
         log.warning("stats_degraded: Redis 不可用，QPS 统计跳过")
     # 规则路由：X-Type / body.type 命中 hs:rules 映射表则改写目标模型

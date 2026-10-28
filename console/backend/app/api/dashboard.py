@@ -78,8 +78,14 @@ async def summary(r=Depends(deps.get)) -> dict:
     running = [h for h in insts if h.get("status") == "running"]
 
     def wavg(field: str) -> float:
-        vals = [float(h[field]) for h in running if field in h]
-        return round(sum(vals) / len(vals), 1) if vals else 0.0
+        # 口径：先按节点平均再跨节点平均——同卡多实例的整机 util 会被报 N 次，
+        # 按实例平权会让多实例节点主导水位（3实例90% + 1实例10% 按实例=70% 按节点=50%，后者才是真集群水位）
+        by_node: dict[str, list[float]] = {}
+        for h in running:
+            if field in h:
+                by_node.setdefault(h.get("node", "?"), []).append(float(h[field]))
+        per_node = [sum(v) / len(v) for v in by_node.values()]
+        return round(sum(per_node) / len(per_node), 1) if per_node else 0.0
 
     sess_keys = await r.keys(f"{SESS_PREFIX}*")
 
@@ -128,7 +134,7 @@ async def series(r=Depends(deps.get), points: int = _SERIES_CAP) -> dict:
     now = time.time()
 
     # --- QPS：请求时间戳滑动窗口（近 10s 请求数/10——稀疏流量下也可见）---
-    reqts = [float(x) for x in await r.lrange("hs:stat:reqts", -600, -1)]
+    reqts = [float(x) for x in await r.lrange("hs:stat:reqts", -6000, -1)]
     qps = round(len([t for t in reqts if t > now - 10]) / 10.0, 2)
     pipe = r.pipeline()
 

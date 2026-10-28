@@ -8,6 +8,7 @@ PRO 增量：
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import time
@@ -120,7 +121,7 @@ class Engine:
             item = json.dumps({
                 "ts": round(time.time(), 3),
                 "prompt_head": ctx.prompt[:80],
-                "prompt_hash": hash(ctx.prompt) & 0xFFFFFFFF,
+                "prompt_hash": int(hashlib.md5(ctx.prompt.encode(), usedforsecurity=False).hexdigest()[:8], 16),  # 稳定哈希（非安全用途，仅日志去重标识）：内置 hash() 进程随机化，重启后同一 prompt 哈希不同
                 "matched_rule": out.get("matched_rule"),
                 "rule_name": out.get("rule_name", ""),
                 "target": dec.get("model") or dec.get("tier"),
