@@ -208,11 +208,12 @@ def _429(msg: str, dimension: str, retry_after: float) -> HTTPException:
         "dimension": dimension, "retry_after": retry_after})
 
 
-async def _record_usage(tid: str, usage: dict, request_id: str = "") -> None:
+async def _record_usage(tid: str, usage: dict, request_id: str = "", model: str = "") -> None:
     """计量：usage {prompt_tokens, completion_tokens} → 三字段同写：
     tokens_in_total / tokens_out_total（拆分，内部结算口径）+ tokens_total（=in+out，旧字段兼容）。
+    model 非空时同步写模型维度：hs:musage:{model}.total 累计 + hs:musage24:{model} zset（24h 滑窗）。
     Redis 降级：写本地 WAL（按行 JSON），恢复后后台幂等补写（request_id 去重）。"""
-    if not tid or not usage:
+    if not tid and not model:
         return
     from redis.exceptions import RedisError
     pt = int(usage.get("prompt_tokens") or 0)
@@ -221,9 +222,14 @@ async def _record_usage(tid: str, usage: dict, request_id: str = "") -> None:
         return
     try:
         async with redis().pipeline() as p:
-            p.hincrby(f"hs:tenant:{tid}", "tokens_in_total", pt)
-            p.hincrby(f"hs:tenant:{tid}", "tokens_out_total", ct)
-            p.hincrby(f"hs:tenant:{tid}", "tokens_total", pt + ct)   # 旧字段兼容（console/前端在读）
+            if tid:
+                p.hincrby(f"hs:tenant:{tid}", "tokens_in_total", pt)
+                p.hincrby(f"hs:tenant:{tid}", "tokens_out_total", ct)
+                p.hincrby(f"hs:tenant:{tid}", "tokens_total", pt + ct)   # 旧字段兼容（console/前端在读）
+            if model:
+                p.hincrby(f"hs:musage:{model}", "total", pt + ct)
+                p.zadd(f"hs:musage24:{model}", {f"{uuid.uuid4().hex[:10]}:{pt + ct}": time.time()})
+                p.expire(f"hs:musage24:{model}", 90000)                # 25h 兜底自清
             await p.execute()
     except (RedisError, OSError):
         if _wal is not None:
@@ -687,7 +693,7 @@ async def chat(req: ChatReq, request: Request,
                 body["session_id"] = sid
                 body["instance"] = inst.inst_id
                 usage0 = body.get("usage")
-                await _record_usage(tid0, usage0, request_id)
+                await _record_usage(tid0, usage0, request_id, model=inst.model)
                 if usage0:
                     await _tpm_record(tid0, int(usage0.get("prompt_tokens") or 0)
                                       + int(usage0.get("completion_tokens") or 0))
@@ -696,7 +702,7 @@ async def chat(req: ChatReq, request: Request,
                 return JSONResponse(body, headers=degraded_hdr)
             return StreamingResponse(
                 _sse_with_footer(resp, sid, inst.inst_id, tid0, request_id,
-                                 conc_tid=tid0 if conc_held else ""),
+                                 conc_tid=tid0 if conc_held else "", model=inst.model),
                 media_type="text/event-stream",
                 headers=degraded_hdr,
             )
@@ -790,7 +796,7 @@ class _SSE:
 
 
 async def _sse_with_footer(sse: _SSE, sid: str, inst_id: str, tid: str = "",
-                           request_id: str = "", conc_tid: str = ""):
+                           request_id: str = "", conc_tid: str = "", model: str = ""):
     usage_seen: dict = {}
     if sse.head:                       # 预读的首 chunk 先吐（计量也扫）
         chunks = [sse.head]
@@ -829,7 +835,7 @@ async def _sse_with_footer(sse: _SSE, sid: str, inst_id: str, tid: str = "",
             await _tpm_record(tid, int(usage_seen.get("prompt_tokens") or 0)
                               + int(usage_seen.get("completion_tokens") or 0))
     if usage_seen:
-        await _record_usage(tid, usage_seen, request_id)
+        await _record_usage(tid, usage_seen, request_id, model=model)
     yield f"data: {json.dumps({'hengshu_meta': {'session_id': sid, 'instance': inst_id}})}\n\n"
 
 

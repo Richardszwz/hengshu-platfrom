@@ -91,7 +91,7 @@
           <div ref="elTtft" id="chTtft" class="chart"></div>
         </div>
         <div class="panel corner">
-          <div class="p-title">模型吞吐排行 <span class="sub">TOKENS/S</span></div>
+          <div class="p-title">模型用量排行 <span class="sub">累计 · 24H · 每秒</span></div>
           <div ref="elModel" id="chModel" class="chart"></div>
         </div>
         <div class="panel corner">
@@ -372,26 +372,31 @@ function renderCharts() {
     }]
   })
 
-  // 模型吞吐排行（真实数据）
-  const byModel: Record<string, number> = {}
-  for (const svc of services.value) {
-    if (svc.status !== 'running') continue
-    byModel[svc.model] = (byModel[svc.model] || 0) + (svc.metrics?.m_tps || 0)
-  }
-  const mNames = Object.keys(byModel).sort((a, b) => byModel[a] - byModel[b])
-  const mColors = ['#0077ff', CY, GR, VI, AM, '#ff4d6a']
+  // 模型用量三层重叠：底蓝=累计总 tokens，中橙=24h，上绿=每秒 tok/s
+  // 量纲差大（累计 ≫ 24h ≫ 每秒）→ log 轴保三层可见；0 值 log 画不出，min 0.5 垫
+  const mu = (s.model_usage || []) as any[]
+  const mNames = mu.map((x: any) => x.model)
+  const lay = (key: string, color: string, name: string) => ({
+    name, type: 'bar', barGap: '-100%', barWidth: 12,
+    itemStyle: { color, opacity: 0.85, borderRadius: 2 },
+    data: mu.map((x: any) => Math.max(x[key] || 0, 0.5)),
+    z: key === 'total' ? 1 : (key === 'd24' ? 2 : 3),
+  })
   ensureChart('model', elModel.value)?.setOption({
-    grid: { left: 8, right: 44, top: 10, bottom: 26, containLabel: true },
-    tooltip: { ...TIP, trigger: 'item' },
-    xAxis: { type: 'value', ...baseAxis },
+    grid: { left: 8, right: 44, top: 22, bottom: 26, containLabel: true },
+    legend: { top: 0, textStyle: { color: AXIS.label, fontSize: 10 }, itemWidth: 10, itemHeight: 8 },
+    tooltip: { ...TIP, trigger: 'item', confine: true,
+      formatter: (p: any) => {
+        const x = mu[p.dataIndex]
+        return `${x.model}<br/>累计 ${x.total}<br/>24h ${x.d24}<br/>每秒 ${x.tps} tok/s`
+      } },
+    xAxis: { type: 'log', min: 1, ...baseAxis },
     yAxis: { type: 'category', data: mNames, ...baseAxis },
-    series: [{
-      type: 'bar', barWidth: 12,
-      data: mNames.map((n, i) => ({ value: Math.round(byModel[n]), itemStyle: { color: mColors[i % mColors.length] } })),
-      itemStyle: { borderRadius: [0, 3, 3, 0] },
-      label: { show: true, position: 'right', color: AXIS.label, fontFamily: 'Rajdhani', fontSize: 12 },
-      showBackground: true, backgroundStyle: { color: 'rgba(255,255,255,.03)' }
-    }]
+    series: [
+      lay('total', '#0077ff', '累计'),
+      lay('d24', AM, '24小时'),
+      lay('tps', GR, '每秒'),
+    ],
   })
 
   // 租户分布（按 tokens_total；零用量租户计入「零用量」提示行不进图——有数据才显示扇区）

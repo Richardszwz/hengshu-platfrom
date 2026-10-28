@@ -54,6 +54,27 @@ async def _sess_by_model(r) -> dict[str, int]:
     return out
 
 
+async def _model_usage(r, running: list[dict]) -> list[dict]:
+    """模型维度用量三层：total 累计 / d24 滑窗（zset 读时清旧）/ tps 实时（实例心跳聚合）。
+    只列 running 实例在跑的模型（有数据的显示）。"""
+    now = time.time()
+    tps_by_model: dict[str, float] = {}
+    for h in running:
+        m = h.get("model", "")
+        if m:
+            tps_by_model[m] = tps_by_model.get(m, 0.0) + float(h.get("m_tps", 0) or 0)
+    out = []
+    for m in sorted(tps_by_model):
+        total = int(await r.hget(f"hs:musage:{m}", "total") or 0)
+        zkey = f"hs:musage24:{m}"
+        await r.zremrangebyscore(zkey, 0, now - 86400)          # 清 24h 外
+        members = await r.zrange(zkey, 0, -1)
+        d24 = sum(int(mb.rsplit(":", 1)[1]) for mb in members)
+        out.append({"model": m, "total": total, "d24": d24,
+                    "tps": round(tps_by_model[m], 1)})
+    return out
+
+
 async def _tenant_usage(r) -> list[dict]:
     """租户用量分布（T4 拆分口径：total + in/out）。零用量租户也列（刚建的租户可见），
     按 tokens_total 降序。"""
@@ -137,6 +158,7 @@ async def summary(r=Depends(deps.get)) -> dict:
         "tokens_per_s_total": round(sum(float(h.get("m_tps", 0)) for h in running), 1),
         "sess_by_model": await _sess_by_model(r),
         "tenant_usage": await _tenant_usage(r),
+        "model_usage": await _model_usage(r, running),
         "agent_addrs": agent_addrs,
         "node_gpus": node_gpus,
         "events": events,
