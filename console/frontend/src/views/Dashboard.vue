@@ -305,6 +305,7 @@ const baseAxis = {
 const CY = '#00e5ff', GR = '#2dffa8', AM = '#ffb545', VI = '#8a7bff', RD = '#ff5c7a'
 const TIP = {
   trigger: 'axis',
+  appendTo: 'body',          // tooltip 挂 body：面板 clip-path 切角会裁剪越界浮层（左缘 tooltip 被邻面板挡的根因）
   backgroundColor: 'rgba(5,16,30,.92)', borderColor: AXIS.line,
   textStyle: { color: '#d7ecf5', fontSize: 12 }
 }
