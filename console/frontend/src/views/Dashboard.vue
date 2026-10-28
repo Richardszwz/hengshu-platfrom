@@ -628,6 +628,7 @@ onUnmounted(() => {
 .chart-box { height: 180px; }
 .chart-box.tall { height: 220px; }
 .grid-b { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+.grid-b .chart { height: 220px; }  /* 显式高度：echarts init 时容器 0 高会画出 0 高 canvas（时序依赖），钉死防空图 */
 /* HSE 决策面板 */
 .grid-hse { margin-top: 12px; }
 .hse-wrap { display: flex; gap: 24px; padding: 12px 16px 16px; align-items: stretch; }
