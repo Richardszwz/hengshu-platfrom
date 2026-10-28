@@ -572,6 +572,8 @@ async def chat(req: ChatReq, request: Request,
         # HSE 指定的模型无在线实例 → 回退全池（引擎决策是建议不是命令）
         if not candidates and decided:
             candidates = await registry.all_instances()
+            # 决策≠落点必须在事件流留痕——否则运维看到「命中 27B」却不知道实际去了 8B
+            await _event("WARN", f"route ▸ 引擎决策 '{decided}' 无在线实例，回退全池（{len(candidates)} 实例）；sess#{sid[:8]}")
             model = "auto"
     if not candidates:
         raise HTTPException(503, f"model '{model}' has no live instance"

@@ -26,6 +26,55 @@ def test_resolve_model_miss_falls_back():
     asyncio.run(run())
 
 
+def test_hse_decided_model_offline_falls_back_with_event(monkeypatch):
+    """HSE 决策模型无在线实例 → 回退全池 + 事件流 WARN 留痕（决策≠落点必须可见）。"""
+    import json
+
+    from app.registry import Registry
+    from app.session import SessionStore
+    r = fakeredis.aioredis.FakeRedis(decode_responses=True)
+
+    async def seed():
+        await r.hset("hs:inst:N1:8100", mapping={
+            "model": "Qwen3-8B", "framework": "vllm", "url": "http://n1:8100",
+            "status": "running", "kind": "chat", "m_queue": "0"})
+        await r.sadd("hs:model:Qwen3-8B", "N1:8100")
+        await r.hset("hs:tokens", "k1", "t1")
+        await r.hset("hs:tenant:t1", mapping={"name": "t1", "qps_limit": "0", "allowed_models": ""})
+    asyncio.run(seed())
+    main._redis = r
+    main.registry = Registry(r)
+    main.sessions = SessionStore(r)
+    main._caps_cache = (0.0, set())
+
+    # HSE 决策到不在线的 27B
+    async def hse_decide_offline(messages):
+        return "Qwen3-27B-Offline", None
+    monkeypatch.setattr(main, "hse_decide", hse_decide_offline)
+
+    async def fake_proxy(inst, payload, stream):
+        assert inst.model == "Qwen3-8B"          # 实际落点是全池里的 8B
+        return json.dumps({"choices": [{"message": {"content": "OK"}}],
+                           "usage": {"prompt_tokens": 1, "completion_tokens": 1}})
+    monkeypatch.setattr(main, "_proxy", fake_proxy)
+
+    class _R:
+        base_url = "http://test:9000/"
+
+    async def go():
+        return await main.chat(
+            main.ChatReq(model="auto", messages=[{"role": "user", "content": "hi"}], stream=False),
+            _R(), x_session_id=None, x_type=None,
+            ctx={"tid": "t1", "tenant": "t1", "checked": True, "qps_limit": 0, "allowed_models": set()})
+    resp = asyncio.run(go())
+    body = json.loads(resp.body)
+    assert body["instance"] == "N1:8100"          # 回退成功落到 8B
+    events = asyncio.run(r.lrange("hs:events", 0, -1))
+    hit = [json.loads(e) for e in events if "回退全池" in json.loads(e).get("msg", "")]
+    assert hit and hit[0]["level"] == "WARN"
+    assert "Qwen3-27B-Offline" in hit[0]["msg"]   # 事件里点名决策目标
+
+
 def test_tenant_auth_and_rate_limit() -> None:
     """租户 key：hs:tokens 反查 → 限额校验 → 滑动窗口 429；token 计量落 hs:tenant:*.tokens_total。"""
     async def run():
