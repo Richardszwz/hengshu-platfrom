@@ -380,11 +380,11 @@ function renderCharts() {
   const lay = (key: string, color: string, name: string) => ({
     name, type: 'bar', barGap: '-100%', barWidth: 12,
     itemStyle: { color, opacity: 0.85, borderRadius: 2 },
-    data: mu.map((x: any) => (x[key] || 0) > 0 ? Math.log10(x[key]) : null),
+    data: mu.map((x: any) => (x[key] || 0) > 0 ? Math.log10(x[key]) + 1 : null),  // +1 移位：变换后 0=原值 1，轴 min 0=原值 0.1，条形起点=轴 min=贴左缘
     z: key === 'total' ? 1 : (key === 'd24' ? 2 : 3),
   })
   const fmtTick = (v: number) => {
-    const n = Math.pow(10, v)
+    const n = Math.pow(10, v - 1)          // 刻度还原：变换值 v ↔ 原值 10^(v-1)
     if (n >= 1e6) return (n / 1e6) + 'M'
     if (n >= 1e3) return (n / 1e3) + 'k'
     return String(Math.round(n * 10) / 10)
@@ -397,7 +397,7 @@ function renderCharts() {
         const x = mu[p.dataIndex]
         return `${x.model}<br/>累计 ${x.total}<br/>24h ${x.d24}<br/>每秒 ${x.tps} tok/s`
       } },
-    xAxis: { type: 'value', min: -1, ...baseAxis,
+    xAxis: { type: 'value', min: 0, ...baseAxis,
       axisLabel: { ...baseAxis.axisLabel, formatter: fmtTick } },
     yAxis: { type: 'category', data: mNames, ...baseAxis },
     series: [
