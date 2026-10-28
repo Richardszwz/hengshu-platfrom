@@ -614,7 +614,8 @@ onUnmounted(() => {
 .corner::after { bottom: -1px; right: -1px; border-bottom: 2px solid var(--cyan); border-right: 2px solid var(--cyan); }
 
 /* ---------- 图表区 ---------- */
-.grid-a { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }  /* QPS / 水位 / 事件流 三等列同尺寸 */
+.grid-a { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }  /* QPS 1列 / 水位 1列 / 事件流 2列 */
+.grid-a .ev-col { grid-column: span 2; }  /* 事件流横向翻倍 */
 /* 水位仪表：ECharts 只画环；数值图例放在图下方（普通文档流，永不重叠） */
 .gauge-wrap { position: relative; }
 .gauge-legend {
