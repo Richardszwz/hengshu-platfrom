@@ -305,7 +305,7 @@ const baseAxis = {
 const CY = '#00e5ff', GR = '#2dffa8', AM = '#ffb545', VI = '#8a7bff', RD = '#ff5c7a'
 const TIP = {
   trigger: 'axis',
-  appendTo: 'body',          // tooltip 挂 body：面板 clip-path 切角会裁剪越界浮层（左缘 tooltip 被邻面板挡的根因）
+  confine: true,             // tooltip 限制在图表容器内（不越界不被邻面板裁）；长内容靠 formatter 多行拆窄
   backgroundColor: 'rgba(5,16,30,.92)', borderColor: AXIS.line,
   textStyle: { color: '#d7ecf5', fontSize: 12 }
 }
@@ -406,7 +406,7 @@ function renderCharts() {
   }
   ensureChart('tenant', elTenant.value)?.setOption({
     tooltip: { ...TIP, trigger: 'item',
-      formatter: (p: any) => `${p.name}<br/>tokens: ${p.value}（入 ${p.data.in} / 出 ${p.data.out}） ${p.percent}%` },
+      formatter: (p: any) => `${p.name}<br/>tokens: ${p.value}<br/>入 ${p.data.in}<br/>出 ${p.data.out}<br/>占比 ${p.percent}%` },
     legend: { bottom: 0, textStyle: { color: AXIS.label, fontSize: 11 }, itemWidth: 10, itemHeight: 10, show: tWithVal.length > 0 },
     series: [{
       type: 'pie', radius: ['52%', '74%'], center: ['50%', '44%'],
