@@ -4,26 +4,35 @@
 
 **中文** | [English](README_EN.md)
 
-统一 OpenAI 兼容入口（VIP:9000），SSH 纳管异构推理机集群：评分调度 + 会话保持 + 故障迁移 + 多机 TP 并行（Ray + vLLM），控制台（:8080）全节点可部署，气隙 tar 交付。
+统一 OpenAI 兼容入口（VIP:9000），SSH 纳管异构推理机集群：语义/规则智能路由 + 评分调度（v1/v2/shadow）+ 会话保持 + 流式故障迁移 + 多机 PP/TP 并行（Ray + vLLM），控制台（:8080）全节点可部署，气隙 tar 交付。商业化两层授权：基本 License + HSE 引擎 STD/PRO/ENT 能力位（Ed25519 气隙激活）。
+
+**当前版本 v1.2.0**
 
 ## 组件
 
 | 组件 | 说明 | 端口 |
 | --- | --- | --- |
-| `router/` | OpenAI 兼容入口：评分调度、sticky 会话、N 次重试迁移、X-Type 规则路由、多租户 Key 认证 + QPS 限流 + token 计量 | 9000 |
-| `console/` | 管理控制台（Vue3 001 HUD）：驾驶舱、节点管理、Web 终端（审计录屏）、服务启停、租户、规则、审计日志 | 8080 |
-| `agent/` | 节点 Agent：心跳 + GPU 采集 + 服务管控（docker/process 双后端，spec 持久化） | 9100 |
-| `dist/agent-*.tar` | 气隙交付产物（installer 按目标机 `uname -m` 自动选 x86_64 / aarch64） | — |
+| `router/` | OpenAI 兼容网关：评分调度（v1 线性 / v2 排队·KV·窗口TTFT / shadow 影子对比）、sticky 会话、首 token 边界流式重试（出流后断流发结构化 SSE error 不拼接）、X-Type 规则路由、多租户 Key + TPM/并发/QPS 三维限流 + in/out 拆分计量、Redis 降级（鉴权 LRU / 计量 WAL / 快照路由） | 9000 |
+| `hse/` | HSE 路由引擎（独立进程）：关键词/上下文/结构/语义(bge-m3 KNN)/裁判五信号，AND/OR 组合逻辑，α 激进度，回放审计 | 9100 |
+| `console/` | 管理控制台（Vue3 HUD）：驾驶舱（QPS/水位/会话分布/事件流）、节点管理（GPU 列/stale 判定/重启 Docker/真机清理）、服务镜像库+自动分发、Web 终端（审计录屏）、租户、规则、审计、多用户角色、主题切换 | 8080 |
+| `agent/` | 节点 Agent：心跳 + GPU/KV/窗口TTFT 采集 + 服务管控（docker/process 双后端，崩溃循环抓日志、外部停止自动恢复） | 9100 |
+| `dist/*.tar` | 气隙交付产物（agent/hse/image-server，installer 按 `uname -m` 自动选 x86_64/aarch64） | — |
+
+## 服务类型与路由
+
+- **chat / embedding / image / custom** 四类服务：图像（Qwen-Image 等 diffusers 格式）走 `/v1/images/generations` 直通 + chat→image 流式桥接（出图等待期 SSE 心跳保活，图片暂存 URL 内联）；custom 仅纳管不进路由池
+- **语义路由**（PRO/ENT）：规则例句 + bge-m3 embedding KNN——说法怎么变都能理解（实测「生成一张夕阳下的橘猫的图片」「画个星空」等 6 变体全命中，干扰项不误中）
+- **能力位分档**：STD（关键词/上下文/结构）→ PRO（+语义/回放/α/图像路由）→ ENT（+裁判/亲和/自动/多租户隔离）
 
 ## 硬件支持矩阵
 
 | 平台 | 架构 | GPU 采集路径 | 状态 |
 | --- | --- | --- | --- |
-| x86 + NVIDIA（L4 / RTX 6000 / L40S / H100 PCIe） | amd64 | pynvml（`--gpus all` 标准容器栈） | 单测 + 安装链路覆盖；待真机验收 |
-| Jetson（Orin 等） | arm64 | tegrastats（容器内注入）；无 tegrastats 时 pynvml/降级 | 解析单测覆盖；待真机验收 |
-| DGX Spark（GB10 统一内存） | arm64 | pynvml；显存 NotSupported 自动降级 `/proc/meminfo` 近似 | **S1 真机已验证**（温度/功耗真实回流） |
+| x86 + NVIDIA（L4 / RTX 5090 D / RTX 6000 / L40S / H100 PCIe） | amd64 | pynvml（`--gpus all` 标准容器栈） | **X86-1 真机在役**（Qwen3-8B 服役） |
+| Jetson（Orin 等） | arm64 | tegrastats（容器内注入）；无则 pynvml/降级 | 解析单测覆盖 |
+| DGX Spark（GB10 统一内存） | arm64 | pynvml；显存 NotSupported 自动降级 `/proc/meminfo` 近似 | **S1/S3 真机已验证**（Qwen-Image-2.1 出图 82s 端到端） |
 
-推理服务容器下发统一 `--gpus all` + `--restart unless-stopped`，镜像缺失先 `docker pull`（气隙环境跳过自动 pull，支持离线装载镜像）。
+推理服务容器统一 `--gpus all` + `--restart unless-stopped`；模型缺失自动他机拷贝/在线拉取（**完整性校验后才下发启动**）；镜像缺失走镜像库推送（宿主机共享卷 docker load）。
 
 ## 快速开始（开发）
 
@@ -32,9 +41,9 @@ bash scripts/dev-up.sh           # console :8080 + router :9000 + fakeredis
 cd console/frontend && npm run dev   # 前端热更（可选）
 ```
 
-登录：admin / `hengshu-dev`（`ADMIN_PASSWORD_HASH` 由 `scripts/gen_admin_hash.py` 生成）。
+登录：admin / `hengshu-dev`（`ADMIN_PASSWORD_HASH` 由 `scripts/gen_admin_hash.py` 生成）。生产部署必须配置 `HENGSHU_CRED_KEY`（节点凭据 AES-GCM 主密钥，未配置启动即报错；本地开发显式 `HENGSHU_CRED_INSECURE_DEV=1` 豁免）。
 
-多用户：「系统设置 → 用户管理」（admin 可见）可建账户。角色：`viewer` 只读 / `operator` 运维（节点·服务·规则·租户变更）/ `admin` 全部（含用户·设置·Web 终端）。用户存 Redis `hs:user:*`，首次启动自动把 env admin 种子入库；禁用/删除即时生效；改密在「系统设置 → 修改管理员密码」（写入用户库）。
+多用户：「系统设置 → 用户管理」（admin 可见）。角色：`viewer` 只读 / `operator` 运维 / `admin` 全部。
 
 ## 添加节点
 
@@ -43,11 +52,23 @@ cd console/frontend && npm run dev   # 前端热更（可选）
 
 构建双架构 tar：`bash scripts/build-agent-tars.sh`（需要 Docker Desktop + buildx）。
 
-## 租户与路由
+## 租户与限流
 
-- 租户管理页创建租户 → 得到 `sk-...` Key；Router 同时认 admin key（`ROUTER_API_KEY`）与租户 Key。
-- 租户 QPS 超限额 → 429；token 用量累计在 `hs:tenant:{id}.tokens_total`。
-- 规则路由：客户端 `X-Type: code`（或 `body.type`）→ 控制台规则表改写目标模型。
+- 租户管理页创建租户 → 得到 `hs-tnt-...` Key；Router 认 admin key（`ROUTER_API_KEY`）与租户 Key
+- 三维限流：**TPM（token/min）+ 并发数** 为主，QPS 可选第三维（默认不启用）；超限 429 结构化返回 `{dimension, retry_after}`
+- 计量拆分 `tokens_in_total` / `tokens_out_total`（旧 `tokens_total` 续写兼容）
+- 规则路由：`X-Type: code`（或 `body.type`）→ 控制台规则表改写目标模型
+
+## 压测基线（可复现，vLLM 自带工具）
+
+```bash
+scripts/bench-baseline.sh control-up     # 4×vLLM + nginx 轮询对照组
+scripts/bench-baseline.sh run-control    # 对照组压测（vllm bench serve）
+scripts/bench-baseline.sh run-hengshu    # 衡枢同口径压测
+scripts/bench-baseline.sh report         # 一行对照数字
+```
+
+`bench/config.yaml` 钉死版本矩阵与负载参数（模型/量化/并发档 8-128/输入输出长度/seed 42），结果落 `bench/results/{date}-{target}.json`，同配置连跑两次 TTFT P95 偏差 <5% 可复现。
 
 ## Webhook
 
@@ -56,10 +77,17 @@ cd console/frontend && npm run dev   # 前端热更（可选）
 ## 测试
 
 ```bash
-cd agent && pytest tests            # 15
-cd router && pytest app/tests       # 10
-cd console/backend && pytest tests  # 12
+cd agent && pytest tests            # 28
+cd router && pytest app/tests       # 45
+cd console/backend && pytest tests  # 45
+cd hse && pytest app/tests          # 28
+pytest scripts/tests                # 3（基线工具）
 ```
+
+## 文档
+
+- **用户指南**：`docs/USER_GUIDE.md`（Word 版 `docs/衡枢HENGSHU-用户指南-v1.2.0.docx`，与版本绑定同步迭代）
+- 许可证签发：`dist/license-tool`（CLI+GUI，Ed25519 气隙激活）
 
 ## 尚未实现（P3）
 

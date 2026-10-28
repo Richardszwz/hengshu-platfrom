@@ -682,7 +682,58 @@ License 的 `max_nodes` 限制纳管节点数（0=不限）；超限时纳管/�
 
 ---
 
-## 16. 版本与更新
+## 16. 生产强化（T1-T5，v1.2.0 之后引入）
+
+> 本节五个强化项以「不改架构、不改交付形态」原则落地，默认行为全部向后兼容。
+
+### 16.1 流式重试边界（T1）
+
+流式请求的成功判定点收紧为「读到上游首个 SSE 行」：
+- **首 token 前失败**（连接拒/5xx/超时）→ 正常迁移重试，客户端零字节零重复
+- **首 token 后上游断流** → 禁止迁移（防拼接乱码），客户端收到结构化 SSE 错误
+  `data: {"error":{"message":...,"type":"upstream_interrupted","retryable":true}}` + `[DONE]` 正常关闭
+- 非流式路径行为不变
+
+### 16.2 调度打分 v2 与 shadow 模式（T2）
+
+`SCHEDULER_MODE` 环境变量三档（router）：
+- `v1`（默认）：线性加权 0.35·GPU + 0.25·VRAM + 0.25·队列 + 0.15·TTFT，行为不变
+- `v2`：以**排队数 / KV cache 占用率 / 滑动窗口实测 TTFT** 为主信号（直接决定预计首 token 时延）；GPU util/VRAM 降级为准入闸门（≥98%/99% 分数 ×0.01 排尾不剔除）。权重 env 覆盖：`SCHED_V2_W_WAITING/_KV/_TTFT`（默认 0.45/0.30/0.25）
+- `shadow`：v1 生效，v2 同步计算，决策记录写 `hs:shadow:log`（500 环）+ 日志行
+
+分析：`python scripts/shadow-report.py --redis ...` 输出 v1/v2 一致率与分歧分差分布——**切 v2 前先跑 shadow 攒数据**。
+
+### 16.3 Redis 单点降级（T3）
+
+Redis 不可用时网关不返回 5xx：
+- 租户鉴权走进程内 LRU 缓存（`AUTH_CACHE_TTL` 默认 300s；**没见过的 key 仍 401**）
+- sticky 会话降级为普通调度，响应头 `X-Hengshu-Degraded: sticky`（另有 registry_snapshot/auth 标记）
+- 计量落本地 WAL（`{data_dir}/usage-wal.jsonl`），恢复后 10s 轮询幂等补写（request_id 经 `hs:wal:applied` 去重）
+- 实例清单用内存快照路由（快照内死实例由重试迁移兜住）
+- 限流/规则/亲和/统计/事件流：放行或跳过 + 降级日志
+
+### 16.4 双维限流与计量拆分（T4）
+
+- 租户限流改 **TPM（token/min，60s 滑窗）+ 并发数** 双维；QPS 保留为可选第三维（新建租户默认不启用）
+- 429 响应体结构化：`{"detail":{"type":"rate_limit","dimension":"tpm|concurrency|qps","retry_after":秒}}`
+- 计量拆分 `tokens_in_total` / `tokens_out_total`，旧 `tokens_total`（=in+out）续写兼容
+- TPM 为滞后口径（输出完成后计入；请求前按输入长度/4 估算）——业界同口径
+
+### 16.5 节点凭据加密强化（T5）
+
+- 密钥来源三级解析：`HENGSHU_CRED_KEY` → `HENGSHU_CRED_KEY_FILE`（密钥文件）→ 旧 `MASTER_KEY`（兼容）
+- **内置 dev 默认值视为未配置：console 启动即报错**，本地开发显式 `HENGSHU_CRED_INSECURE_DEV=1` 豁免
+- 每次使用凭据写 AUDIT 审计（who/节点/动作/时间，事件流可见）；明文不落日志/堆栈
+- 迁移脚本（历史明文就地加密，dry-run 默认）：`python scripts/migrate_cred_encrypt.py --redis ... [--apply]`
+- ⚠️ 密钥一经设定不可轻易更换（换了旧密文全解不开，需重录节点凭证）
+
+### 16.6 可复现压测基线（T0）
+
+- `bench/config.yaml` 钉死版本矩阵+负载（vLLM 版本/模型/量化/GPU/并发档 8-128/输入 512tok/输出 256tok/temperature 0/seed 42）
+- `scripts/bench-baseline.sh control-up` 起对照组（4×vLLM + nginx 轮询）→ `run-control` / `run-hengshu` 双侧同口径压测（vLLM 自带 `vllm bench serve`，平台不自写压测工具）→ `report` 一行对照数字
+- 结果统一格式落 `bench/results/{date}-{target}.json`；同配置连跑两次 TTFT P95 偏差 <5%（`bench-normalize.py repro A B` 校验）
+
+
 
 - **平台版本**：`v1.0.0`（`pyproject.toml` 单一事实源；`/api/healthz`、系统设置页可见；git tag 同号）
 - **本文档版本**：v1.0，与平台版本对应
@@ -697,3 +748,4 @@ License 的 `max_nodes` 限制纳管节点数（0=不限）；超限时纳管/�
 | v1.0.1 | v1.0.1 | 2026-10-23 | 三档路由策略完整章节（9.2 总览表）；图像路由收紧为 PRO/ENT 能力位（image_route）；chat→image 桥接（8.7，含 stream/SSE 心跳保活）；模型选择 auto/* 同义语义；节点运维（重启 Docker/删除真机清理）；驾驶舱 HSE 决策面板 |
 | v1.1.0 | v1.1.0 | 2026-10-23 | 多机并行完善（6.4）：PP/TP 策略选择（PP 默认——无 NVLink 官方推荐）+ 节点 GPU 数心跳上报与同构校验 + NCCL 互通自检可选前置 + 启动对话框策略区清晰化 |
 | v1.2.0 | v1.2.0 | 2026-10-26 | 规则条件组合逻辑 OR/AND（语义路由灵活化，9.2）；chat→image 桥接 URL 暂存+流式心跳；会话分布按真实落点模型聚合；服务自动恢复（外部停止拉起，6.5）；节点 stale 状态判定；品牌整合（Logo/版权）；主题系统（浅色）；前端统一版本源 |
+| 待发布 | T0-T5 | 2026-10-27 | 生产强化五连（16 章）：流式重试边界/调度 v2+shadow/Redis 降级/双维限流+计量拆分/凭据加密强化；可复现压测基线（16.6）；README 双语文档重写 |

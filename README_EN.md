@@ -11,19 +11,23 @@ A single OpenAI-compatible entry point (VIP :9000) that turns a fleet of heterog
 Running multiple LLM instances across several GPU servers usually means fragmented endpoints, blind round-robin, broken multi-turn conversations, and manual ops. HENGSHU gives you:
 
 - **One OpenAI-compatible endpoint** — clients keep using the standard SDK, `model=auto` or pinned
-- **Load-aware scheduling** — score = 0.35·GPU util + 0.25·VRAM ratio + 0.25·queue depth + 0.15·TTFT (weights configurable)
-- **Session affinity** — consistent-hashing sticky routing hits instance KV cache; on failure, conversation history is replayed from Redis and rebound automatically
-- **Node lifecycle management** — SSH push-install of the Agent, heartbeat health, crash-loop detection, Web terminal with audit recording
-- **HSE routing engine** (licensed STD/PRO/ENT): keyword/context signals → bge-m3 semantic routing → small-LLM judge, with route-replay decision auditing
+- **Load-aware scheduling, two generations** — v1 linear scoring (GPU/VRAM/queue/TTFT), v2 predicts TTFT from queue depth + KV-cache occupancy + sliding-window TTFT (GPU util demoted to admission gate); `SCHEDULER_MODE=shadow` runs both and logs divergences
+- **Session affinity** — sticky routing hits instance KV cache; on failure, conversation history is replayed from Redis and rebound automatically
+- **Stream-safe failover** — retry migration only before the first token; after that, clients get a structured SSE error (`upstream_interrupted`, retryable) instead of garbled half-responses
+- **Node lifecycle management** — SSH push-install of the Agent, heartbeat health, crash-loop log capture, auto-recovery from external stops, Web terminal with audit recording
+- **HSE routing engine** (licensed STD/PRO/ENT): keyword/context/structure signals → bge-m3 semantic KNN → small-LLM judge, AND/OR condition logic, route-replay decision auditing; image-gen routing (`/v1/images/generations` + chat→image streaming bridge) on PRO/ENT
+- **Tenant governance** — TPM (tokens/min) + concurrency dual-dimension rate limiting (QPS optional), split in/out token metering, model whitelists
+- **Redis-outage degraded mode** — auth LRU cache, metering WAL with idempotent replay, registry snapshots; the gateway never 5xx's on Redis loss
 - **Air-gapped delivery** — amd64 + arm64 tar packages; Ed25519-signed license activated offline; **production traffic is never cut on license expiry**
 
 ## Components
 
 | Component | Role | Port |
 | --- | --- | --- |
-| `router/` | OpenAI-compatible gateway: scoring scheduler, sticky sessions, N-retry failover, `X-Type` rule routing, tenant keys + QPS limits + token metering | 9000 |
-| `console/` | Admin console (Vue3 HUD): dashboard, nodes, Web terminal (asciinema audit), service control, tenants, rules, audit log | 8080 |
-| `agent/` | Node agent: heartbeat + GPU metrics + service control (docker/process backends, spec persistence) | 9100 |
+| `router/` | OpenAI-compatible gateway: v1/v2/shadow scoring scheduler, sticky sessions, first-token-bounded stream failover, `X-Type` rule routing, tenant keys + TPM/concurrency/QPS limits + split in/out metering, Redis degraded mode | 9000 |
+| `hse/` | HSE routing engine: keyword/context/structure/semantic(bge-m3)/judge signals, AND/OR logic, α aggressiveness, replay audit | 9100 |
+| `console/` | Admin console (Vue3 HUD): dashboard, nodes (GPU column, stale detection, Docker restart, real cleanup), image registry + auto-distribution, Web terminal (asciinema audit), tenants, rules, audit log, themes | 8080 |
+| `agent/` | Node agent: heartbeat + GPU/KV/window-TTFT metrics + service control (docker/process backends, crash-loop log capture, auto-recovery) | 9100 |
 | `dist/agent-*.tar` | Air-gap deliverables; installer picks x86_64 / aarch64 by `uname -m` | — |
 
 ## Hardware Support Matrix
@@ -62,9 +66,11 @@ Set `HENGSHU_WEBHOOK_URL` for `install.result` and `terminal.blocked` events.
 ## Tests
 
 ```bash
-cd agent && pytest tests            # 15
-cd router && pytest app/tests       # 10
-cd console/backend && pytest tests  # 12
+cd agent && pytest tests            # 28
+cd router && pytest app/tests       # 45
+cd console/backend && pytest tests  # 45
+cd hse && pytest app/tests          # 28
+pytest scripts/tests                # 3 (bench baseline tooling)
 ```
 
 ## License & Editions
