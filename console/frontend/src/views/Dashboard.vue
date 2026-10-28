@@ -400,7 +400,7 @@ function renderCharts() {
   const tZero = tusage.length - tWithVal.length
   const tCenter = {
     show: true, position: 'center',
-    formatter: `{a|${tWithVal.length}}\\n{b|活跃租户${tZero ? ` · ${tZero}零用量` : ''}}`,
+    formatter: `{a|${tWithVal.length}}\n{b|活跃租户${tZero ? ` · ${tZero}零用量` : ''}}`,
     rich: { a: { color: '#fff', fontSize: 30, fontFamily: 'Rajdhani', fontWeight: 700 }, b: { color: AXIS.label, fontSize: 11, padding: [4, 0, 0, 0] } }
   }
   ensureChart('tenant', elTenant.value)?.setOption({
