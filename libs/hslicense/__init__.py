@@ -5,7 +5,7 @@ License 文件 = JSON：{customer, fingerprint, base:{mode,max_nodes,expires,ver
 签名：Ed25519 对 canonical JSON（不含 sig 字段）签名，base64url 存放。
 校验：签名 → 指纹 → 有效期/版本范围 → 返回结构化结果与能力位。
 
-气隙设计：全程离线；私钥只在我方签发工具（scripts/gen_license.py），
+气隙设计：全程离线；私钥只在我方签发工具（内部仓库 hengshu-license-issuer），
 产品内只嵌公钥（环境变量 HS_LICENSE_PUBKEY 可覆盖，便于换钥）。
 """
 from __future__ import annotations
