@@ -52,6 +52,8 @@ class VllmCollector:
         ttft_sum = _gauge(text, "vllm:time_to_first_token_seconds_sum")
         ttft_cnt = _gauge(text, "vllm:time_to_first_token_seconds_count")
         kv = _gauge(text, "vllm:gpu_cache_usage_perc") * 100.0   # 0-1 → %
+        if kv == 0.0:
+            kv = _gauge(text, "vllm:kv_cache_usage_perc") * 100.0  # vllm 新版改名（实测 0.11 系）
 
         now = time.perf_counter()  # 进程内差分用 perf_counter（monotonic 在部分 Windows 环境被冻结）
         tps = 0.0

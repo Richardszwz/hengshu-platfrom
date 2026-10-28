@@ -93,3 +93,13 @@ def test_kv_missing_gauge(monkeypatch):
     s = asyncio.run(c.collect("http://z:8000"))
     assert s.kv == 0.0
     V._PREV.clear()
+
+
+def test_kv_new_metric_name(monkeypatch):
+    """vllm 新版改名 kv_cache_usage_perc（无 gpu_ 前缀行）→ fallback 采集。"""
+    text = METRICS_1 + 'vllm:kv_cache_usage_perc{engine="0",model_name="m"} 0.42\n'
+    monkeypatch.setattr(V.httpx, "AsyncClient", lambda timeout: _Client(text))
+    c = V.VllmCollector()
+    s = asyncio.run(c.collect("http://w:8000"))
+    assert s.kv == 42.0
+    V._PREV.clear()
