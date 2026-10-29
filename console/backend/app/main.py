@@ -17,6 +17,7 @@ from .api import (
     images,
     license_api,
     nodes,
+    ops,
     rules,
     services,
     settings_api,
@@ -40,6 +41,15 @@ async def _startup() -> None:
     from .api.settings_api import get_admin_hash
     r = deps.get()
     await users_store.seed_admin(r, await get_admin_hash(r), settings.admin_username)
+    # AutoOps S0：健康档案落库循环（30s）
+    import asyncio as _aio
+
+    from .api import ops as _ops
+
+    async def _ops_loop() -> None:
+        t = _aio.create_task(_ops.collect_loop())
+        t.add_done_callback(lambda _: None)
+    await _ops_loop()
 
 
 @app.on_event("shutdown")
@@ -53,7 +63,7 @@ async def healthz() -> dict:
 
 
 for m in (auth, nodes, services, dashboard, tenants, rules, term, audits, settings_api, users,
-          license_api, hse_rules, hse_embed, images):
+          license_api, hse_rules, hse_embed, images, ops):
     app.include_router(m.router)
 
 # 前端 SPA：打包产物由 Dockerfile 拷入 static/。

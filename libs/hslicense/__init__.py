@@ -24,7 +24,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey,
 
 # 内嵌验签公钥（与 license 签发工具的 license_private.pem 配对；换钥=替换此处或设 HS_LICENSE_PUBKEY）
 _DEV_PUBKEY_PEM = b"""-----BEGIN PUBLIC KEY-----
-MCowBQYDK2VwAyEAtOpgHPtWkSWTpiYUxHV8UNHO5i0TIEVqjaYs/esOf2M=
+MCowBQYDK2VwAyEA2F/wevpzeaWlUi8ClQKkIoGUbgFtnV+/H5EVDfLKQv4=
 -----END PUBLIC KEY-----
 """
 

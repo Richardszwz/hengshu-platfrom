@@ -417,6 +417,49 @@ async def nccl_env(req: NcclEnvReq) -> dict:
     return res
 
 
+async def _collect_health() -> None:
+    """S0 健康档案采集（低频）：磁盘/斜率/GPU 硬件健康/Xid/容器事件 → hs:node:{id} health 字段。
+    事件类（Xid/容器异常）额外推节点系统日志。任何采集失败静默（健康是增强，不拖心跳）。"""
+    from .collectors import host_health as hh
+    try:
+        report: dict = {"ts": int(time.time())}
+        try:
+            report["disks"] = hh.disk_usage()
+            report["disk_slopes"] = hh.disk_slope_gb_per_day()
+        except Exception:
+            pass
+        try:
+            gh = hh.gpu_health()
+            if gh:
+                report["gpu_health"] = gh
+        except Exception:
+            pass
+        try:
+            xids = hh.dmesg_xid()
+            if xids:
+                report["xid_events"] = xids
+                for x in xids:
+                    await _push_event("WARN", f"gpu ▸ dmesg Xid {x['code']} @PCI {x['pci']}")
+        except Exception:
+            pass
+        try:
+            names = [f"hs-svc-{inst['model']}" for inst in INSTANCES]
+            if names:
+                cev = hh.container_events(names)
+                if cev:
+                    report["container_events"] = cev
+                    for c in cev:
+                        await _push_event(c["level"], f"svc ▸ {c['container']} {c['detail']}")
+        except Exception:
+            pass
+        ttl = int(settings.heartbeat_interval * 5)
+        r = redis()
+        await r.hset(f"hs:node:{settings.node_id}", "health", json.dumps(report, ensure_ascii=False))
+        await r.expire(f"hs:node:{settings.node_id}", ttl)
+    except Exception as e:
+        log.debug("collect health failed: %s", e)
+
+
 async def heartbeat_loop() -> None:
     r = redis()
     ttl = int(settings.heartbeat_interval * 5)  # 必须 int：redis EXPIRE 拒收浮点（整条 pipeline 会失败丢实例注册）
@@ -430,6 +473,7 @@ async def heartbeat_loop() -> None:
                 fresh = await netinfo.collect_host_nics()
                 if fresh:
                     _NICS_CACHE[:] = fresh
+                await _collect_health()
             tick += 1
             # 删除墓碑：控制台删节点时下发，Agent 见到即自杀（容器删自身防 restart 拉起）
             if await r.get(tomb_key):

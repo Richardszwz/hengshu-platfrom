@@ -28,4 +28,5 @@ ignore = [
 "scripts/vue_ref_scan.py" = ["E701"]   # 扫描器单行紧凑风格（工具脚本）
 "console/backend/app/deps.py" = ["S101"]     # 启动期断言（依赖未就绪即崩溃是设计）
 "router/app/main.py" = ["S101"]
+"agent/app/collectors/host_health.py" = ["S607", "S603", "S112"]   # 同步采集调用本机 CLI（docker/nvidia-smi/dmesg）；异常静默=健康采集不拖心跳的纪律
 
