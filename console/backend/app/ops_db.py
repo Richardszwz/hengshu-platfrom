@@ -38,6 +38,10 @@ def _init_schema(c: sqlite3.Connection) -> None:
     c.execute("""CREATE TABLE IF NOT EXISTS node_events(
         ts REAL, node_id TEXT, type TEXT, level TEXT, detail TEXT)""")
     c.execute("CREATE INDEX IF NOT EXISTS idx_events_nt ON node_events(node_id, ts)")
+    c.execute("""CREATE TABLE IF NOT EXISTS aiops_actions(
+        id TEXT PRIMARY KEY, ts REAL, node_id TEXT, rule_id TEXT, action TEXT,
+        level INTEGER, operator TEXT, snapshot TEXT, result TEXT, rollback_status TEXT,
+        status TEXT)""")
     try:
         c.execute("CREATE VIRTUAL TABLE IF NOT EXISTS _fts_probe USING fts5(x)")
         c.execute("DROP TABLE IF EXISTS _fts_probe")
@@ -113,3 +117,43 @@ def reset_for_test(path: str | None = None) -> None:
     HAS_FTS5 = None
     if path:
         _DB_PATH = path
+
+
+def insert_action(a: dict) -> None:
+    with _lock:
+        _connect().execute(
+            "INSERT OR REPLACE INTO aiops_actions VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+            (a["id"], a["ts"], a["node_id"], a.get("rule_id", ""), a["action"],
+             a.get("level", 0), a.get("operator", ""), json.dumps(a.get("snapshot", {}), ensure_ascii=False),
+             a.get("result", ""), a.get("rollback_status", ""), a.get("status", "pending")))
+        _conn.commit()
+
+
+def update_action(aid: str, **fields) -> None:
+    if not fields:
+        return
+    if "snapshot" in fields and not isinstance(fields["snapshot"], str):
+        fields["snapshot"] = json.dumps(fields["snapshot"], ensure_ascii=False)
+    cols = ", ".join(f"{k}=?" for k in fields)   # 列名来自代码内关键字参数（非用户输入），值为参数化
+    with _lock:
+        _connect().execute(f"UPDATE aiops_actions SET {cols} WHERE id=?",  # noqa: S608
+                           (*fields.values(), aid))
+        _conn.commit()
+
+
+def list_actions(limit: int = 100) -> list[dict]:
+    with _lock:
+        rows = _connect().execute(
+            "SELECT id,ts,node_id,rule_id,action,level,operator,snapshot,result,rollback_status,status "
+            "FROM aiops_actions ORDER BY ts DESC LIMIT ?", (limit,)).fetchall()
+    keys = ("id", "ts", "node_id", "rule_id", "action", "level", "operator",
+            "snapshot", "result", "rollback_status", "status")
+    out = []
+    for r in rows:
+        d = dict(zip(keys, r, strict=True))
+        try:
+            d["snapshot"] = json.loads(d["snapshot"] or "{}")
+        except json.JSONDecodeError:
+            pass
+        out.append(d)
+    return out

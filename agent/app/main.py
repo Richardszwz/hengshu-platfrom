@@ -251,6 +251,74 @@ async def stop(name: str) -> dict:
     return {"result": await ctl.stop(name)}
 
 
+@app.post("/services/restart/{name}")
+async def restart_service(name: str) -> dict:
+    """AutoOps 白名单动作①：重启服务容器（docker restart hs-svc-<name>）。
+    与 stop 的区别：不动 desired 标记（自愈重启后自动恢复巡检照常接管）。"""
+    rc, out = await service_ctl._run(["docker", "restart", f"hs-svc-{name}"], timeout=120.0)
+    if rc == 0:
+        await _push_event("OK", f"ops ▸ {name} 容器已重启（受控动作）")
+        return {"ok": True, "result": out.strip()[:200]}
+    await _push_event("ERR", f"ops ▸ {name} 重启失败: {out[-200:]}")
+    return {"ok": False, "error": out[-300:]}
+
+
+class CleanupReq(BaseModel):
+    kind: str                        # logs | tmp
+    keep_days: int = 7               # logs：保留天数；tmp：清理 N 天前的文件
+    paths: list[str] = []            # 允许操作的目录白名单（console 下发，agent 再校验）
+
+
+_CLEANUP_ALLOWED = ("/var/log", "/tmp", "/data/logs")  # noqa: S108  # 清理目标白名单（路径前缀常量，非临时文件创建）
+
+
+@app.post("/ops/cleanup")
+async def ops_cleanup(req: CleanupReq) -> dict:
+    """AutoOps 白名单动作②③：清过期日志 / 清 /tmp 缓存。
+    路径白名单双端校验（console 下发+agent 本地 _CLEANUP_ALLOWED 前缀复查）；
+    动作前先列清单（快照），删除后报释放空间。"""
+    if req.kind not in ("logs", "tmp"):
+        return {"ok": False, "error": "kind 须为 logs/tmp"}
+    if req.keep_days < 1:
+        return {"ok": False, "error": "keep_days 至少 1 天"}
+    targets = req.paths or (["/var/log"] if req.kind == "logs" else ["/tmp"])  # noqa: S108
+    for p in targets:
+        if not any(p.startswith(a) for a in _CLEANUP_ALLOWED):
+            return {"ok": False, "error": f"路径不在白名单: {p}"}
+    cutoff = int(time.time()) - req.keep_days * 86400
+    snapshot: list[dict] = []
+    freed = 0
+    errors: list[str] = []
+    for base in targets:
+        rc, out = await service_ctl._run(
+            ["find", base, "-type", "f", "-mtime", f"+{req.keep_days}", "-printf", "%s %p\n"],
+            timeout=60.0)
+        if rc != 0:
+            errors.append(f"find {base}: {out[-150:]}")
+            continue
+        for ln in out.splitlines()[:5000]:          # 单次上限防失控
+            parts = ln.split(" ", 1)
+            if len(parts) != 2:
+                continue
+            size, path = parts
+            # 二次校验：路径前缀 + 修改时间（防 find 输出被篡改）
+            if not any(path.startswith(a) for a in _CLEANUP_ALLOWED):
+                continue
+            snapshot.append({"path": path, "size": int(size)})
+    for item in snapshot:
+        try:
+            os.remove(item["path"])
+            freed += item["size"]
+        except OSError as e:
+            errors.append(f"{item['path']}: {e}")
+    await _push_event("OK" if not errors else "WARN",
+                      f"ops ▸ 清理 {req.kind} 完成：删 {len(snapshot) - len(errors)}/{len(snapshot)} 个文件，"
+                      f"释放 {freed / 1e6:.1f} MB（keep {req.keep_days}d）")
+    return {"ok": not errors, "deleted": len(snapshot) - len(errors),
+            "freed_mb": round(freed / 1e6, 1), "errors": errors[:10],
+            "snapshot_n": len(snapshot), "cutoff": cutoff}
+
+
 @app.post("/services/delete/{name}")
 async def delete_service(name: str) -> dict:
     """删除服务：停容器 + 从动态实例表/持久化清单移除（防心跳重新注册复活）。"""

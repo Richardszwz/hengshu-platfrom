@@ -7,6 +7,56 @@
 
     <div class="panel">
       <div class="panel-title">
+        <span>运维助手</span>
+        <span class="dim" style="font-size:12px">纯规则模式{{ cfg.llm_endpoint ? ' · LLM 增强中' : '（配置 LLM 端点可自然语言增强）' }}</span>
+      </div>
+      <div class="chat-box">
+        <div class="chat-input-row">
+          <input v-model="question" class="chat-input" placeholder="问：node-03 昨天为什么挂了 / Xid 79 是什么意思 / N1 磁盘还能用多久…"
+                 @keyup.enter="ask" />
+          <button class="refresh" @click="ask" :disabled="asking">{{ asking ? '检索中…' : '提问' }}</button>
+        </div>
+        <div v-if="answer" class="chat-answer">
+          <pre class="answer-text">{{ answer.answer }}</pre>
+          <div v-if="answer.evidence?.length" class="ev-list">
+            <div class="dim" style="font-size:12px;margin-bottom:4px">证据引用（{{ answer.intent }}）</div>
+            <div v-for="(e, i) in answer.evidence" :key="i" class="ev-item">
+              <span class="mono ev-ref">[{{ e.ref }}]</span> {{ e.text }}
+            </div>
+          </div>
+          <div v-if="answer.suggest_commands?.length" class="hit-cmds" style="margin-top:8px">
+            <div v-for="(c, i) in answer.suggest_commands" :key="i" class="cmd-line">
+              <code>{{ c }}</code>
+              <button class="copy-btn" @click="copyCmd(c)">复制</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="panel" v-if="actionList.length">
+      <div class="panel-title"><span>自愈动作台账</span></div>
+      <table class="tbl">
+        <thead><tr><th>时间</th><th>节点</th><th>动作</th><th>级别</th><th>操作者</th><th>状态</th><th></th></tr></thead>
+        <tbody>
+          <tr v-for="a in actionList" :key="a.id">
+            <td class="dim">{{ fmtTs(a.ts) }}</td>
+            <td>{{ a.node_id }}</td>
+            <td class="mono">{{ a.action }}<span class="dim"> {{ a.rule_id }}</span></td>
+            <td>L{{ a.level }}</td>
+            <td>{{ a.operator }}</td>
+            <td><span class="act-status" :class="'st-' + a.status">{{ statusLabel(a.status) }}</span></td>
+            <td>
+              <button v-if="a.status === 'awaiting_confirm'" class="confirm-btn"
+                      @click="confirmAction(a.id)">确认执行</button>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="panel">
+      <div class="panel-title">
         <span>节点健康档案</span>
         <button class="refresh" @click="load">刷新</button>
       </div>
@@ -117,7 +167,49 @@ import { api } from '../api/client'
 const nodes = ref<any[]>([])
 const fts5 = ref<boolean | null>(null)
 const expanded = ref<Record<string, boolean>>({})
+const question = ref('')
+const answer = ref<any>(null)
+const asking = ref(false)
+const actionList = ref<any[]>([])
+const cfg = ref<any>({})
 let timer: any = null
+
+async function ask() {
+  const q = question.value.trim()
+  if (!q || asking.value) return
+  asking.value = true
+  try {
+    answer.value = await api.opsChat(q)
+  } catch (e: any) {
+    answer.value = { answer: '查询失败：' + (e?.message || e), evidence: [] }
+  } finally {
+    asking.value = false
+  }
+}
+
+async function loadActions() {
+  try {
+    const d = await api.opsActions()
+    actionList.value = d.actions || []
+    cfg.value = d.config || {}
+  } catch { /* 静默 */ }
+}
+
+async function confirmAction(aid: string) {
+  try {
+    await api.opsConfirm(aid)
+    await loadActions()
+    await load()
+  } catch { /* 静默 */ }
+}
+
+function statusLabel(s: string) {
+  return ({ pending: '待处理', awaiting_confirm: '待确认', executing: '执行中',
+            success: '成功', failed: '失败', rejected: '已拒绝' } as any)[s] || s
+}
+function fmtTs(ts: number) {
+  return new Date(ts * 1000).toLocaleString('zh-CN', { hour12: false })
+}
 
 function scoreCls(s: number) {
   return s >= 90 ? 'good' : s >= 70 ? 'mid' : 'bad'
@@ -143,13 +235,13 @@ function fmtHours(h: number) {
 
 async function load() {
   try {
-    const d = await api('/api/ops/profile')
+    const d = await api.opsProfile()
     nodes.value = d.nodes || []
     fts5.value = d.fts5
   } catch { /* 静默 */ }
 }
 
-onMounted(() => { load(); timer = setInterval(load, 15000) })
+onMounted(() => { load(); loadActions(); timer = setInterval(() => { load(); loadActions() }, 15000) })
 onUnmounted(() => clearInterval(timer))
 </script>
 
@@ -199,4 +291,22 @@ onUnmounted(() => clearInterval(timer))
 .fc-line.fc-high b { color: var(--red); }
 .fc-line.fc-medium b { color: var(--amber); }
 .fc-advice { font-size: 12px; margin-top: 2px; }
+.chat-input-row { display: flex; gap: 8px; }
+.chat-input { flex: 1; background: transparent; border: 1px solid var(--border); border-radius: 6px;
+  padding: 8px 12px; color: var(--foreground); font-size: 13px; }
+.chat-input:focus { outline: none; border-color: var(--cyan); }
+.chat-answer { margin-top: 12px; }
+.answer-text { white-space: pre-wrap; font-family: inherit; font-size: 13px; line-height: 1.7;
+  background: color-mix(in srgb, var(--card) 60%, transparent); border: 1px solid var(--border);
+  border-radius: 6px; padding: 12px; }
+.ev-list { margin-top: 8px; }
+.ev-item { font-size: 12px; padding: 3px 0; color: var(--muted-foreground); }
+.ev-ref { color: var(--cyan); }
+.act-status { font-size: 12px; padding: 2px 8px; border-radius: 8px; }
+.st-success { color: var(--green); } .st-failed, .st-rejected { color: var(--red); }
+.st-awaiting_confirm { color: var(--amber); background: rgba(255,170,60,.12); }
+.st-executing { color: var(--cyan); }
+.confirm-btn { font-size: 12px; padding: 3px 12px; border-radius: 4px; border: 1px solid var(--amber);
+  background: transparent; color: var(--amber); cursor: pointer; }
+.confirm-btn:hover { background: rgba(255,170,60,.15); }
 </style>

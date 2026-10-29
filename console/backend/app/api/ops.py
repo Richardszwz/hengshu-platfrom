@@ -15,7 +15,7 @@ import time
 from fastapi import APIRouter, Depends
 
 from .. import deps, ops_db, ops_engine, ops_forecast
-from ..security import current_user
+from ..security import current_user, require_role
 
 router = APIRouter(prefix="/api/ops", tags=["ops"], dependencies=[Depends(current_user)])
 
@@ -99,6 +99,65 @@ async def profile():
         })
     nodes.sort(key=lambda n: n["score"])
     return {"nodes": nodes, "fts5": ops_db.HAS_FTS5}
+
+
+# ---------- S3：对话 / 动作 / 配置 ----------
+
+from pydantic import BaseModel  # noqa: E402
+
+
+class ChatReq(BaseModel):
+    question: str
+
+
+@router.post("/chat")
+async def chat(req: ChatReq, user=Depends(current_user)):
+    from .. import ops_chat
+    uname = getattr(user, "get", lambda k, d=None: d)("username", "admin") if not isinstance(user, dict) \
+        else user.get("username", "admin")
+    return await ops_chat.answer(req.question.strip()[:500], operator=uname)
+
+
+@router.get("/actions")
+async def actions():
+    from .. import ops_actions
+    return {"actions": ops_db.list_actions(100), "config": await ops_actions.get_config()}
+
+
+class ExecReq(BaseModel):
+    action: str
+    node_id: str
+    target: str = ""
+    keep_days: int = 7
+
+
+@router.post("/actions/execute", dependencies=[Depends(require_role("operator"))])
+async def actions_execute(req: ExecReq, user=Depends(current_user)):
+    from .. import ops_actions
+    uname = user.get("username", "operator") if isinstance(user, dict) else "operator"
+    return await ops_actions.execute(req.action, req.node_id, req.target,
+                                     operator=uname, keep_days=req.keep_days)
+
+
+@router.post("/actions/confirm/{aid}", dependencies=[Depends(require_role("operator"))])
+async def actions_confirm(aid: str, user=Depends(current_user)):
+    from .. import ops_actions
+    uname = user.get("username", "operator") if isinstance(user, dict) else "operator"
+    return await ops_actions.confirm(aid, uname)
+
+
+class CfgReq(BaseModel):
+    autonomy_level: int | None = None
+    l3_allow: dict | None = None
+    llm_endpoint: str | None = None
+    llm_model: str | None = None
+    log_keep_days: int | None = None
+
+
+@router.put("/config", dependencies=[Depends(require_role("admin"))])
+async def ops_config_put(req: CfgReq):
+    from .. import ops_actions
+    return await ops_actions.set_config({k: v for k, v in req.model_dump().items() if v is not None})
 
 
 _seen_events: set[str] = set()   # 事件去重（node:type:detail 前 80 字）

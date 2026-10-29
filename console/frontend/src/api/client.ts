@@ -113,5 +113,12 @@ export const api = {
   hseEmbedDeploy: (payload: object) => axios.post('/api/hse/embed/deploy', payload).then(r => r.data),
   imagesLib: () => axios.get('/api/images').then(r => r.data),
   imagePush: (node: string, image: string) =>
-    axios.post(`/api/images/push/${encodeURIComponent(node)}`, null, { params: { image } }).then(r => r.data)
+    axios.post(`/api/images/push/${encodeURIComponent(node)}`, null, { params: { image } }).then(r => r.data),
+  // AutoOps：画像 / 对话 / 动作 / 配置
+  opsProfile: () => axios.get('/api/ops/profile').then(r => r.data),
+  opsChat: (question: string) => axios.post('/api/ops/chat', { question }).then(r => r.data),
+  opsActions: () => axios.get('/api/ops/actions').then(r => r.data),
+  opsConfirm: (aid: string) => axios.post(`/api/ops/actions/confirm/${aid}`).then(r => r.data),
+  opsExecute: (payload: object) => axios.post('/api/ops/actions/execute', payload).then(r => r.data),
+  opsConfigPut: (payload: object) => axios.put('/api/ops/config', payload).then(r => r.data)
 }

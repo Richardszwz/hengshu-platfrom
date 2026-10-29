@@ -158,6 +158,41 @@
       <p v-if="msg.webhook" class="msg" :class="msg.webhookOk ? 'ok' : 'bad'">{{ msg.webhook }}</p>
     </div>
 
+    <!-- 自治运维（AutoOps） -->
+    <div class="panel">
+      <div class="p-head">
+        <h3>自治运维（AutoOps）</h3>
+        <span class="sub">自愈级别默认 L1 只读建议；L2 人工确认后执行；L3 白名单自动执行（逐项勾选）</span>
+      </div>
+      <div class="row">
+        <select v-model.number="opsCfg.autonomy_level" class="inp sel">
+          <option :value="0">L0 只告警</option>
+          <option :value="1">L1 只读诊断，给建议（默认）</option>
+          <option :value="2">L2 人在环路，确认后执行</option>
+          <option :value="3">L3 白名单自动执行</option>
+        </select>
+        <input v-model.number="opsCfg.log_keep_days" class="inp" type="number" min="1"
+               style="max-width:130px" title="清理日志保留天数" placeholder="日志保留天数" />
+      </div>
+      <div class="row" v-if="opsCfg.autonomy_level === 3" style="gap:16px">
+        <label><input type="checkbox" v-model="opsCfg.l3_allow.restart_container" /> 重启服务容器</label>
+        <label><input type="checkbox" v-model="opsCfg.l3_allow.clean_logs" /> 清理过期日志</label>
+        <label><input type="checkbox" v-model="opsCfg.l3_allow.clean_tmp" /> 清理 /tmp 缓存</label>
+      </div>
+      <div class="row">
+        <input v-model.trim="opsCfg.llm_endpoint" class="inp"
+               placeholder="LLM 端点（OpenAI 兼容，如 http://127.0.0.1:9000；留空=纯规则模式）" />
+        <input v-model.trim="opsCfg.llm_model" class="inp" style="max-width:200px" placeholder="模型名" />
+      </div>
+      <div class="row">
+        <button class="btn" :disabled="busy" @click="saveOpsCfg">保存</button>
+      </div>
+      <p class="sub" style="margin-top:6px">
+        永久禁止自动执行：改模型参数 / 删数据 / 改网络 / 重装节点 / 动 License / 动凭据；同一时刻全集群只允许一个动作（防雪崩）。
+      </p>
+      <p v-if="msg.ops" class="msg" :class="msg.opsOk ? 'ok' : 'bad'">{{ msg.ops }}</p>
+    </div>
+
     <!-- 修改管理员密码 -->
     <div class="panel">
       <div class="p-head"><h3>修改管理员密码</h3><span class="sub">立即生效（Redis 覆盖环境变量哈希）；改后需重新登录</span></div>
@@ -261,7 +296,26 @@ const webhookUrl = ref('')
 const webhookSource = ref('none')
 const busy = ref(false)
 const msg = reactive({ webhook: '', webhookOk: false, pwd: '', pwdOk: false, users: '', lic: '', licOk: false,
-                       images: '', imagesOk: false })
+                       images: '', imagesOk: false, ops: '', opsOk: false })
+// AutoOps 配置
+const opsCfg = reactive<any>({ autonomy_level: 1, l3_allow: {}, llm_endpoint: '', llm_model: '', log_keep_days: 7 })
+async function loadOpsCfg() {
+  try {
+    const d = await api.opsActions()
+    if (d.config) Object.assign(opsCfg, d.config)
+    if (!opsCfg.l3_allow) opsCfg.l3_allow = {}
+  } catch { /* 静默 */ }
+}
+async function saveOpsCfg() {
+  busy.value = true
+  try {
+    const d = await api.opsConfigPut({ ...opsCfg })
+    Object.assign(opsCfg, d)
+    msg.ops = '已保存（立即生效）'; msg.opsOk = true
+  } catch (e: any) {
+    msg.ops = '保存失败：' + (e?.response?.data?.detail || e?.message || e); msg.opsOk = false
+  } finally { busy.value = false }
+}
 const lic = ref<any>(null)
 const licText = ref('')
 const enginePro = computed(() => !!lic.value?.ok && lic.value?.edition && lic.value.edition !== 'STD')
@@ -507,7 +561,7 @@ function saveRefresh() {
 }
 
 onMounted(async () => {
-  load(); loadUsers(); imagesLoad()
+  load(); loadUsers(); imagesLoad(); loadOpsCfg()
   await loadLic()
   if (enginePro.value) { cfgLoad(); embedStatusLoad(); nodesLoad() }
   else { nodesLoad() }
