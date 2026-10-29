@@ -69,7 +69,8 @@
           </tr>
         </thead>
         <tbody>
-          <tr v-for="n in nodes" :key="n.node_id" @click="toggle(n.node_id)" class="nrow">
+          <template v-for="n in nodes" :key="n.node_id">
+          <tr @click="toggle(n.node_id)" class="nrow">
             <td>
               <b>{{ n.hostname }}</b>
               <span class="dim"> · {{ n.node_id }}</span>
@@ -150,6 +151,7 @@
               <div v-if="!n.hits?.length && !hasForecast(n)" class="dim">该节点当前无命中规则、无趋势预警</div>
             </td>
           </tr>
+          </template>
         </tbody>
       </table>
       <div class="foot-note dim">
