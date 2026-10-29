@@ -78,7 +78,26 @@
                   </div>
                 </div>
               </div>
-              <div v-else class="dim">该节点当前无命中规则</div>
+              <div v-if="hasForecast(n)" class="fc-block">
+                <div class="fc-title dim">趋势预测</div>
+                <div v-if="n.forecast.hardware_risk" class="fc-line" :class="'fc-' + n.forecast.hardware_risk.level">
+                  硬件故障风险 <b>{{ ({ low:'低', medium:'中', high:'高' } as any)[n.forecast.hardware_risk.level] }}</b>
+                  <span v-for="(r, i) in n.forecast.hardware_risk.reasons" :key="i" class="dim"> · {{ r }}</span>
+                  <div v-if="n.forecast.hardware_risk.advice" class="dim fc-advice">{{ n.forecast.hardware_risk.advice }}</div>
+                </div>
+                <div v-if="n.forecast.disk_fill" class="fc-line">
+                  <template v-for="(d, m) in n.forecast.disk_fill" :key="m">
+                    磁盘 {{ m }} 预计 <b :class="{ warn: d.hours < 168 }">{{ fmtHours(d.hours) }}</b>后写满
+                    <span class="dim">（+{{ d.slope_pct_day }}%/天 · {{ d.samples }} 样本）</span>
+                  </template>
+                </div>
+                <div v-if="n.forecast.capacity" class="fc-line" :class="{ warn: n.forecast.capacity.urgent }">
+                  容量：KV {{ n.forecast.capacity.kv_now }}%，按当前增速约 <b>{{ n.forecast.capacity.days }} 天</b>后触顶
+                  <span v-if="n.forecast.capacity.urgent" class="err">（队列已积压 {{ n.forecast.capacity.queue_avg }}，建议提前加实例）</span>
+                  <span v-else class="dim">（+{{ n.forecast.capacity.kv_slope_day }}%/天）</span>
+                </div>
+              </div>
+              <div v-if="!n.hits?.length && !hasForecast(n)" class="dim">该节点当前无命中规则、无趋势预警</div>
             </td>
           </tr>
         </tbody>
@@ -114,6 +133,12 @@ function sevLabel(s: string) {
 }
 function copyCmd(c: string) {
   navigator.clipboard?.writeText(c).catch(() => {})
+}
+function hasForecast(n: any) {
+  return n.forecast && Object.keys(n.forecast).length > 0
+}
+function fmtHours(h: number) {
+  return h < 72 ? Math.round(h) + ' 小时' : Math.round(h / 24) + ' 天'
 }
 
 async function load() {
@@ -168,4 +193,10 @@ onUnmounted(() => clearInterval(timer))
   background: transparent; color: var(--muted-foreground); cursor: pointer; }
 .copy-btn:hover { color: var(--cyan); border-color: var(--cyan); }
 .mono { font-family: ui-monospace, monospace; font-size: 11px; }
+.fc-block { border-top: 1px dashed var(--border); margin-top: 10px; padding-top: 8px; }
+.fc-title { font-size: 12px; margin-bottom: 4px; }
+.fc-line { font-size: 13px; margin: 4px 0; line-height: 1.6; }
+.fc-line.fc-high b { color: var(--red); }
+.fc-line.fc-medium b { color: var(--amber); }
+.fc-advice { font-size: 12px; margin-top: 2px; }
 </style>

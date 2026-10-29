@@ -14,7 +14,7 @@ import time
 
 from fastapi import APIRouter, Depends
 
-from .. import deps, ops_db, ops_engine
+from .. import deps, ops_db, ops_engine, ops_forecast
 from ..security import current_user
 
 router = APIRouter(prefix="/api/ops", tags=["ops"], dependencies=[Depends(current_user)])
@@ -95,6 +95,7 @@ async def profile():
             "health_ts": health.get("ts"),
             "disks": health.get("disks") or [],
             "hits": hits,
+            "forecast": ops_forecast.forecast_all(nid),
         })
     nodes.sort(key=lambda n: n["score"])
     return {"nodes": nodes, "fts5": ops_db.HAS_FTS5}
@@ -151,6 +152,17 @@ async def collect_loop(interval: float = 30.0) -> None:
                                             str(c.get("detail", ""))[:300], ts)
             if len(_seen_events) > 5000:      # 防内存涨
                 _seen_events.clear()
+            # S2 数据源：实例级 KV/队列/TTFT 落库（容量趋势预测用）
+            async for ikey in r.scan_iter("hs:inst:*"):
+                nid = ikey.split(":")[1] if ikey.count(":") >= 2 else "_cluster"
+                ih = await r.hgetall(ikey)
+                for mk in ("m_kv", "m_queue", "m_ttft_win"):
+                    v = ih.get(mk)
+                    if v:
+                        try:
+                            ops_db.insert_health(nid, mk, float(v), time.time())
+                        except ValueError:
+                            pass
             # 心跳丢失检测：last_seen 超时 60s 产 heartbeat_lost 事件（每节点每小时最多一条）
             now = time.time()
             async for key in r.scan_iter("hs:node:*"):
