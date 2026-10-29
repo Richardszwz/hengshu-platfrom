@@ -226,6 +226,8 @@ async def collect_loop(interval: float = 30.0) -> None:
             now = time.time()
             async for key in r.scan_iter("hs:node:*"):
                 nid = key.split(":")[-1]
+                if await r.get(f"hs:node_del:{nid}"):    # 已删节点（墓碑在）不告警
+                    continue
                 last = float(await r.hget(key, "last_seen") or 0)
                 if last and now - last > 60:
                     sig = f"{nid}:heartbeat_lost:{int((now - last) // 3600)}"
