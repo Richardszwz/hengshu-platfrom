@@ -251,3 +251,16 @@ def test_answer_no_data_guides():
          patch.object(ops_chat, "_cfg", AsyncMock(return_value={"llm_endpoint": ""})):
         res = _run(ops_chat.answer("N9 的状态"))
     assert "未检索到" in res["answer"] or "【依据】" in res["answer"]
+
+
+def test_greeting_short_circuit():
+    assert ops_chat.route_intent("你好") == "greeting"
+    assert ops_chat.route_intent("hello!") == "greeting"
+    assert ops_chat.route_intent("N1 磁盘还能用多久") != "greeting"
+    r = _redis_with()
+    with patch.object(ops_chat.deps, "get", return_value=r), \
+         patch.object(ops_chat, "_cfg", AsyncMock(return_value={"llm_endpoint": ""})):
+        res = _run(ops_chat.answer("你好"))
+    assert res["intent"] == "greeting"
+    assert "试试这样问" in res["answer"]
+    assert res["evidence"] == []               # 闲聊不倾倒证据

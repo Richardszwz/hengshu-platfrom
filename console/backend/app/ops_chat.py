@@ -19,6 +19,7 @@ from . import deps, ops_db, ops_engine, ops_forecast
 # ---------- 意图路由 ----------
 
 _INTENTS = [
+    ("greeting", re.compile(r"^(你好|您好|hi|hello|在吗|在么|谢谢|测试|test)[!！。？?~]*$", re.IGNORECASE)),
     ("logs",     re.compile(r"日志|报错|错误信息|stack|traceback|昨晚|昨天.*(挂|崩|错误)|发生了什么")),
     ("health",   re.compile(r"健康|状态|画像|ECC|磁盘|温度|显存|硬件|风险|预测|趋势")),
     ("suggest",  re.compile(r"怎么办|怎么修|怎么处理|建议|如何|解决")),
@@ -26,10 +27,21 @@ _INTENTS = [
     ("knowledge", re.compile(r"是什么|什么意思|为什么|含义|解释|区别|原理")),
 ]
 
+_GREETING_ANSWER = (
+    "【依据】我是衡枢自治运维助手——数据来自集群实时采集（指标/事件/规则库），不接外网。\n\n"
+    "【建议操作】试试这样问：\n"
+    "- 「node-03 昨天为什么挂了」——查事件日志\n"
+    "- 「N1 磁盘还能用多久」——趋势预测\n"
+    "- 「Xid 79 是什么意思」——知识库释义\n"
+    "- 「现在有哪些命中的规则」——当前告警诊断")
+
 
 def route_intent(question: str) -> str:
-    for name, pat in _INTENTS:
-        if pat.search(question):
+    q = question.strip()
+    if len(q) <= 8 and _INTENTS[0][1].search(q):
+        return "greeting"
+    for name, pat in _INTENTS[1:]:
+        if pat.search(q):
             return name
     return "health"      # 默认：健康总览
 
@@ -110,6 +122,11 @@ async def answer(question: str, operator: str = "admin") -> dict:
     node_id = _extract_node(question, online)
     intent = route_intent(question)
 
+    if intent == "greeting":
+        return {"question": question, "intent": intent, "node_id": None,
+                "answer": _GREETING_ANSWER, "evidence": [], "suggest_commands": [],
+                "llm_used": False, "ts": time.time()}
+
     evidence: list[dict] = []
     commands: list[str] = []
     if intent == "logs":
@@ -129,7 +146,8 @@ async def answer(question: str, operator: str = "admin") -> dict:
             evidence += _evidence_health(node_id)
             evidence += _evidence_rules(node_id)
         else:
-            evidence += _evidence_rules(None)
+            # 无明确节点：只取最高优先级的 5 条命中（不倾倒全集群）
+            evidence += _evidence_rules(None)[:5]
     for e in evidence:
         commands.extend(e.get("commands") or [])
 
