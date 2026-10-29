@@ -1,5 +1,5 @@
 <template>
-  <div>
+  <AppLayout crumb-prefix="HENGSHU" crumb-title="设备画像">
     <div class="page-header">
       <div class="page-title">设备画像</div>
       <div class="page-sub">GPU 硬件健康 · ECC/Xid · 磁盘容量预测 · 容器异常 · 健康分</div>
@@ -159,11 +159,12 @@
         <template v-if="fts5 === false">当前环境 SQLite 无 FTS5，日志检索将降级为模糊匹配。</template>
       </div>
     </div>
-  </div>
+  </AppLayout>
 </template>
 
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref } from 'vue'
+import AppLayout from '../components/AppLayout.vue'
 import { api } from '../api/client'
 
 const nodes = ref<any[]>([])
