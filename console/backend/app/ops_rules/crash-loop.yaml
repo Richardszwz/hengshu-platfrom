@@ -1,0 +1,12 @@
+id: crash-loop
+name: 容器崩溃循环
+severity: critical
+match:
+  event_type: crash_loop
+diagnosis: >
+  服务容器连续重启——启动后很快崩溃。先抓崩溃日志定根因，不要盲目再启。
+suggest_commands:
+  - "节点管理 → 该服务 → 日志（已自动抓取尾部进节点系统日志）"
+  - "docker logs hs-svc-<name> --tail 50"
+  - "常见：模型文件损坏/显存不足/端口冲突——按日志关键词对号"
+auto_fix: null

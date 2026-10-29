@@ -1,0 +1,16 @@
+id: vram-fragmentation
+name: 显存碎片化（假性不足）
+severity: medium
+match:
+  metric: vram
+  op: gt
+  threshold: 92
+  sustained_s: 180
+diagnosis: >
+  显存占用持续 >92% 但 KV 利用率不高——大概率碎片化（长会话退出后显存未紧凑）。
+  表现：新请求报 OOM 但 nvidia-smi 显示仍有空闲。
+suggest_commands:
+  - "对比 nvidia-smi 显存与 vLLM 的 kv_cache_usage——差值>20% 即碎片化"
+  - "重启该服务容器回收显存（L2 可一键执行）"
+  - "长期：升级 vLLM 版本（PagedAttention V2 碎片更少）"
+auto_fix: restart_container

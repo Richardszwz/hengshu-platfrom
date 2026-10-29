@@ -1,0 +1,15 @@
+id: ecc-uncorrectable
+name: ECC 不可纠正错误累积
+severity: high
+match:
+  metric: ecc_aggregate_uncorrectable
+  op: gt
+  threshold: 0
+diagnosis: >
+  该卡累计出现过不可纠正 ECC 错误——硬件可靠性下降信号。
+  单次不必紧张，持续增长（配合 Retired Pages 上升）= 预备换卡流程。
+  设备画像页可追踪累计值变化趋势。
+suggest_commands:
+  - "nvidia-smi -q -d ECC | grep -A4 Aggregate"
+  - "观察 7 天斜率：增长→申报备件；平稳→继续观察"
+auto_fix: null

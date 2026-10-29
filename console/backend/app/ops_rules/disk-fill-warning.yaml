@@ -1,0 +1,15 @@
+id: disk-fill-warning
+name: 磁盘写满预警
+severity: high
+match:
+  metric: disk_used_pct:*
+  op: gt
+  threshold: 85
+diagnosis: >
+  磁盘使用率超 85%（设备画像页有逐挂载点写满时间预测）。
+  模型权重/日志/镜像是最常见的增长源。
+suggest_commands:
+  - "du -sh /models/* /var/log/* /var/lib/docker/* 2>/dev/null | sort -rh | head"
+  - "docker system df   # 镜像层占用"
+  - "清理过期日志（L3 白名单可自动执行）"
+auto_fix: clean_logs

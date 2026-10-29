@@ -1,0 +1,13 @@
+id: vllm-oom-runtime
+name: 运行期 OOM（KV 扩展失败）
+severity: high
+match:
+  event_type: oom_killed
+diagnosis: >
+  服务运行期被 OOM killer 终止——KV cache 扩张超出容器内存上限或宿主内存耗尽。
+  与加载期 OOM 的区别：服务曾正常上线，运行中被杀。
+suggest_commands:
+  - "docker inspect hs-svc-<name> | grep -i oom   # 确认 OOMKilled"
+  - "free -g   # 看宿主内存水位"
+  - "调低 max_num_seqs 或 max_model_len 降低 KV 峰值"
+auto_fix: null

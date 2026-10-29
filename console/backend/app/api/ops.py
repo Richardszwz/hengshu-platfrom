@@ -14,7 +14,7 @@ import time
 
 from fastapi import APIRouter, Depends
 
-from .. import deps, ops_db
+from .. import deps, ops_db, ops_engine
 from ..security import current_user
 
 router = APIRouter(prefix="/api/ops", tags=["ops"], dependencies=[Depends(current_user)])
@@ -75,6 +75,7 @@ async def profile():
         except json.JSONDecodeError:
             pass
         evs = ops_db.events(nid, since=since_24h, limit=500)
+        hits = ops_engine.evaluate(nid, evs)
         # 重启计数（近 24h 事件里的 crash/exit 次数）
         restarts_24h = sum(1 for e in evs if e["type"] in ("crash_loop", "exit_abnormal", "oom_killed"))
         gh = health.get("gpu_health") or {}
@@ -93,6 +94,7 @@ async def profile():
             "score": _health_score(health, evs),
             "health_ts": health.get("ts"),
             "disks": health.get("disks") or [],
+            "hits": hits,
         })
     nodes.sort(key=lambda n: n["score"])
     return {"nodes": nodes, "fts5": ops_db.HAS_FTS5}
@@ -116,6 +118,14 @@ async def collect_loop(interval: float = 30.0) -> None:
                 except json.JSONDecodeError:
                     continue
                 ts = float(health.get("ts") or time.time())
+                # 主机温度/功耗从节点 hash 直落（thermal 规则数据源）
+                for hk in ("m_temp", "m_power"):
+                    hv = await r.hget(key, hk)
+                    if hv:
+                        try:
+                            ops_db.insert_health(nid, hk, float(hv), ts)
+                        except ValueError:
+                            pass
                 for d in health.get("disks") or []:
                     ops_db.insert_health(nid, f"disk_used_pct:{d['mount']}", d["used_pct"], ts)
                     ops_db.insert_health(nid, f"disk_avail_gb:{d['mount']}", d["avail_gb"], ts)
@@ -141,6 +151,32 @@ async def collect_loop(interval: float = 30.0) -> None:
                                             str(c.get("detail", ""))[:300], ts)
             if len(_seen_events) > 5000:      # 防内存涨
                 _seen_events.clear()
+            # 心跳丢失检测：last_seen 超时 60s 产 heartbeat_lost 事件（每节点每小时最多一条）
+            now = time.time()
+            async for key in r.scan_iter("hs:node:*"):
+                nid = key.split(":")[-1]
+                last = float(await r.hget(key, "last_seen") or 0)
+                if last and now - last > 60:
+                    sig = f"{nid}:heartbeat_lost:{int((now - last) // 3600)}"
+                    if sig not in _seen_events:
+                        _seen_events.add(sig)
+                        ops_db.insert_event(nid, "heartbeat_lost", "ERR",
+                                            f"心跳超时 {int(now - last)}s（节点离线或 Agent 断连）", now)
+            # 服务启动失败事件转录：扫集群事件流尾部（svc ▸ ... 启动失败）落 node_events
+            raw_events = await r.lrange("hs:events", -50, -1)
+            for line in raw_events:
+                try:
+                    e = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                msg = e.get("msg", "")
+                if "启动失败" in msg or "未存活" in msg:
+                    sig = f"svc_fail:{msg[:100]}"
+                    if sig not in _seen_events:
+                        _seen_events.add(sig)
+                        # 事件行里提取节点不可得（事件流不带节点字段）→ 挂到事件源未知节点标记
+                        ops_db.insert_event("_cluster", "svc_start_failed", "ERR",
+                                            msg[:300], float(e.get("ts", now)))
         except Exception:
             pass
         await asyncio.sleep(interval)

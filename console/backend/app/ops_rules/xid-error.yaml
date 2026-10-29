@@ -1,0 +1,10 @@
+id: xid-error
+name: GPU Xid 错误
+severity: high
+match:
+  event_type: xid
+diagnosis: "dmesg 捕获 NVRM Xid 错误：{xid_meaning}"
+suggest_commands:
+  - "dmesg -T | grep -i xid | tail -20   # 看完整上下文与频率"
+  - "Xid 79/48/95 属硬件级——结合 ECC 累积评估换卡"
+auto_fix: null

@@ -1,0 +1,16 @@
+id: kv-cache-high
+name: KV cache 使用率持续高位
+severity: medium
+match:
+  metric: m_kv
+  op: gt
+  threshold: 90
+  sustained_s: 120
+diagnosis: >
+  KV cache 占用率持续 >90%——新请求 prefill 将被阻塞排队，TTFT 恶化。
+  调度器已对该节点准入降级，根治需扩容或限流。
+suggest_commands:
+  - "查看该实例排队深度：hs:inst 的 m_queue"
+  - "横向扩容：节点管理页对该模型加实例"
+  - "或对该模型所在租户收紧 TPM/并发限流（租户管理）"
+auto_fix: null

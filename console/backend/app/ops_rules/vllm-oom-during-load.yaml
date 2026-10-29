@@ -1,0 +1,15 @@
+id: vllm-oom-during-load
+name: 模型加载期显存不足
+severity: high
+match:
+  event_type: exit_abnormal
+  exit_code: [137, 139]
+  log_contains: ["out of memory"]
+diagnosis: >
+  模型权重加载阶段显存不足。常见原因：GPU 上有残留进程占用显存，
+  或 max_model_len / gpu_memory_utilization 设置过高。
+suggest_commands:
+  - "nvidia-smi --query-compute-apps=pid,used_memory --format=csv"
+  - "检查是否存在僵尸 vLLM 进程：ps aux | grep vllm"
+  - "降低 gpu_memory_utilization 至 0.85 后重试"
+auto_fix: null

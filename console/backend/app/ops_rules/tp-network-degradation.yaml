@@ -1,0 +1,15 @@
+id: tp-network-degradation
+name: 多机 TP 网络劣化
+severity: high
+match:
+  metric: net_rtt_ms
+  op: gt
+  threshold: 2
+  sustained_s: 60
+diagnosis: >
+  节点间 RTT 持续 >2ms（RoCE/IB 正常 <1ms）——TP 并行 all_reduce 会被拖慢整倍。
+  查网线/光模块/交换机端口误码。
+suggest_commands:
+  - "ibstat / ethtool -S <nic> | grep -i error"
+  - "用节点管理 → 网络 → 互 ping 功能复测 RTT"
+auto_fix: null

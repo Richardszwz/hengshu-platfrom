@@ -1,0 +1,15 @@
+id: thermal-throttle
+name: GPU 温度/功耗节流
+severity: medium
+match:
+  metric: m_temp
+  op: ge
+  threshold: 85
+  sustained_s: 30
+diagnosis: >
+  GPU 温度持续 ≥85℃——节流降频已发生或即将发生，推理吞吐下降。
+  查机房空调/风扇/风道；多卡机查是否单卡过热（散热硅脂/接触）。
+suggest_commands:
+  - "nvidia-smi --query-gpu=temperature.gpu,power.draw,clocks_throttle_reasons.active --format=csv"
+  - "检查机房进风温度与该机风扇转速"
+auto_fix: null

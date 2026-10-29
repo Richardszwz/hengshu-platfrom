@@ -1,0 +1,13 @@
+id: port-conflict
+name: 服务启动失败（端口冲突/镜像缺失）
+severity: medium
+match:
+  event_type: svc_start_failed
+  log_contains: ["port", "address"]
+diagnosis: >
+  服务启动失败，日志含端口占用关键词——该端口已被其他进程/容器占用。
+suggest_commands:
+  - "ss -tlnp | grep <port>   # 找占用者"
+  - "docker ps -a | grep <port>"
+  - "更换服务端口或停掉占用方后重启"
+auto_fix: null

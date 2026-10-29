@@ -1,0 +1,12 @@
+id: image-missing
+name: 服务启动失败（镜像缺失）
+severity: medium
+match:
+  event_type: svc_start_failed
+  log_contains: ["image", "not found"]
+diagnosis: >
+  服务启动失败，镜像不存在且气隙环境无法拉取——需要 console 镜像库推送。
+suggest_commands:
+  - "节点管理 → 镜像库 → 推送该镜像到本节点"
+  - "或气隙交付包中自带镜像：docker load -i <tar>"
+auto_fix: null

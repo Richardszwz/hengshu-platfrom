@@ -15,11 +15,11 @@
         <thead>
           <tr>
             <th>节点</th><th>健康分</th><th>GPU</th><th>ECC 累计</th>
-            <th>最近 Xid</th><th>磁盘写满预测</th><th>24h 异常</th><th>磁盘用量</th>
+            <th>最近 Xid</th><th>磁盘写满预测</th><th>命中规则</th><th>磁盘用量</th>
           </tr>
         </thead>
         <tbody>
-          <tr v-for="n in nodes" :key="n.node_id">
+          <tr v-for="n in nodes" :key="n.node_id" @click="toggle(n.node_id)" class="nrow">
             <td>
               <b>{{ n.hostname }}</b>
               <span class="dim"> · {{ n.node_id }}</span>
@@ -42,7 +42,13 @@
               </template>
               <span v-else class="dim">-</span>
             </td>
-            <td :class="{ warn: n.restarts_24h > 0 }">{{ n.restarts_24h || '-' }}</td>
+            <td>
+              <span v-if="n.hits?.length" class="hits-badge" :class="'sev-' + topSev(n.hits)">
+                {{ n.hits.length }} 条命中
+              </span>
+              <span v-else-if="n.restarts_24h > 0" class="warn">{{ n.restarts_24h }} 次重启</span>
+              <span v-else class="dim">-</span>
+            </td>
             <td>
               <div v-for="d in n.disks.slice(0, 2)" :key="d.mount" class="disk-line">
                 <span class="dim">{{ d.mount }}</span>
@@ -50,6 +56,29 @@
                    :class="{ hot: d.used_pct > 85 }"></i></span>
                 <span>{{ d.used_pct }}%</span>
               </div>
+            </td>
+          </tr>
+          <tr v-if="expanded[n.node_id]" :key="n.node_id + '-exp'" class="exp-row">
+            <td colspan="8">
+              <div v-if="n.hits?.length" class="hit-list">
+                <div v-for="h in n.hits" :key="h.rule_id" class="hit-card" :class="'sev-' + h.severity">
+                  <div class="hit-head">
+                    <span class="sev-tag">{{ sevLabel(h.severity) }}</span>
+                    <b>{{ h.name }}</b>
+                    <span class="dim mono">{{ h.rule_id }}</span>
+                    <span v-if="h.auto_fix" class="dim">· 可受控修复: {{ h.auto_fix }}</span>
+                  </div>
+                  <div class="hit-diag">{{ h.diagnosis }}</div>
+                  <div class="hit-ev dim">证据：{{ h.evidence }}</div>
+                  <div v-if="h.suggest_commands.length" class="hit-cmds">
+                    <div v-for="(c, i) in h.suggest_commands" :key="i" class="cmd-line">
+                      <code>{{ c }}</code>
+                      <button class="copy-btn" @click.stop="copyCmd(c)">复制</button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+              <div v-else class="dim">该节点当前无命中规则</div>
             </td>
           </tr>
         </tbody>
@@ -68,10 +97,23 @@ import { api } from '../api/client'
 
 const nodes = ref<any[]>([])
 const fts5 = ref<boolean | null>(null)
+const expanded = ref<Record<string, boolean>>({})
 let timer: any = null
 
 function scoreCls(s: number) {
   return s >= 90 ? 'good' : s >= 70 ? 'mid' : 'bad'
+}
+function toggle(id: string) { expanded.value[id] = !expanded.value[id] }
+function topSev(hits: any[]) {
+  const order = ['critical', 'high', 'medium', 'low']
+  for (const s of order) if (hits.some(h => h.severity === s)) return s
+  return 'low'
+}
+function sevLabel(s: string) {
+  return ({ critical: '严重', high: '高', medium: '中', low: '低' } as any)[s] || s
+}
+function copyCmd(c: string) {
+  navigator.clipboard?.writeText(c).catch(() => {})
 }
 
 async function load() {
@@ -101,4 +143,29 @@ onUnmounted(() => clearInterval(timer))
 .bar i { display: block; height: 100%; background: var(--cyan); border-radius: 3px; }
 .bar i.hot { background: var(--amber); }
 .foot-note { margin-top: 12px; font-size: 12px; }
+.nrow { cursor: pointer; }
+.nrow:hover { background: color-mix(in srgb, var(--cyan) 6%, transparent); }
+.hits-badge { font-size: 12px; padding: 2px 8px; border-radius: 8px; }
+.hits-badge.sev-critical, .hit-card.sev-critical .sev-tag { background: rgba(255,77,106,.18); color: var(--red); }
+.hits-badge.sev-high, .hit-card.sev-high .sev-tag { background: rgba(255,170,60,.15); color: var(--amber); }
+.hits-badge.sev-medium, .hit-card.sev-medium .sev-tag { background: rgba(0,229,255,.12); color: var(--cyan); }
+.hits-badge.sev-low, .hit-card.sev-low .sev-tag { background: var(--border); color: var(--muted-foreground); }
+.exp-row td { background: color-mix(in srgb, var(--card) 60%, transparent); }
+.hit-card { border: 1px solid var(--border); border-left-width: 3px; border-radius: 6px;
+  padding: 10px 14px; margin: 8px 0; }
+.hit-card.sev-critical { border-left-color: var(--red); }
+.hit-card.sev-high { border-left-color: var(--amber); }
+.hit-card.sev-medium { border-left-color: var(--cyan); }
+.hit-card.sev-low { border-left-color: var(--border); }
+.hit-head { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; }
+.sev-tag { font-size: 11px; padding: 1px 7px; border-radius: 6px; }
+.hit-diag { margin: 8px 0 4px; line-height: 1.6; white-space: pre-wrap; }
+.hit-ev { font-size: 12px; margin-bottom: 6px; }
+.cmd-line { display: flex; align-items: center; gap: 8px; margin: 4px 0; }
+.cmd-line code { background: var(--border); padding: 3px 8px; border-radius: 4px;
+  font-size: 12px; flex: 1; overflow-x: auto; }
+.copy-btn { font-size: 11px; padding: 2px 10px; border-radius: 4px; border: 1px solid var(--border);
+  background: transparent; color: var(--muted-foreground); cursor: pointer; }
+.copy-btn:hover { color: var(--cyan); border-color: var(--cyan); }
+.mono { font-family: ui-monospace, monospace; font-size: 11px; }
 </style>
