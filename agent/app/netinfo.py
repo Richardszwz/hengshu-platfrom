@@ -227,16 +227,9 @@ async def list_models(host_dir: str) -> list[dict]:
     complete：含 config.json / params.json（HF/Mistral）或 model_index.json（diffusers）
     或任一 .gguf/.safetensors 权重文件才算可用——半成品/空目录不参与"已有模型"判定。
     """
-    cmd = ("python3 -c \""
-           "import os,json;d='/m';"
-           "def ok(p):"
-           " fs=[f for _,_,xs in os.walk(p) for x in xs for f in [x]];"
-           " return ('config.json' in fs) or ('params.json' in fs) or ('model_index.json' in fs) or any("
-           "f.endswith('.gguf') or f.endswith('.safetensors') for f in fs);"
-           "print(json.dumps([{'name':n,'size_mb':round(sum("
-           "os.path.getsize(os.path.join(r,f)) for r,_,fs in os.walk(os.path.join(d,n)) for f in fs"
-           ")/2**20),'complete':ok(os.path.join(d,n))}"
-           " for n in sorted(os.listdir(d)) if os.path.isdir(os.path.join(d,n))]))\"")
+    # 列目录脚本在镜像内（app/scripts/ls_models.py）——内联 python -c 里 def 不能跟分号，
+    # 曾致该功能静默全废（X1 排障实录）；正经模块文件杜绝此类问题
+    cmd = "python3 -m app.scripts.ls_models /m"
     try:
         proc = await asyncio.create_subprocess_exec(
             "docker", "run", "--rm", "-v", f"{host_dir}:/m:ro",
