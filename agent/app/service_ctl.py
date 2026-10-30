@@ -118,7 +118,7 @@ async def start_docker(req: StartRequest) -> str:
         *env_flags, *vol_flags,
         req.image,
         "-c", req.start_cmd,
-    ], timeout=120.0)
+    ], timeout=300.0)   # 21GB+ 镜像首次创建（层解压/IO）120s 不够——X2 vllm 504 实录
     if rc != 0:
         raise HTTPException(500, f"docker run failed: {out[-400:]}")
     return f"container {name} started"
