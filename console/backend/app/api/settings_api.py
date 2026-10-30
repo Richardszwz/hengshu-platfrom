@@ -77,4 +77,28 @@ async def test_webhook(r=Depends(deps.get)) -> dict:
     return {"sent": True, "url": url}
 
 
+class ModelRepoReq(BaseModel):
+    enabled: bool = False
+    type: str = "nfs"                 # nfs | samba
+    url: str = ""                     # server:/export 或 //server/share
+    mount_point: str = "/mnt/hengshu-models"  # 节点侧挂载点常量默认值
+    username: str = ""                # samba
+    password: str = ""                # samba（空=保留旧值）
+
+
+@router.get("/model-repo", dependencies=[Depends(require_role("admin"))])
+async def get_model_repo(r=Depends(deps.get)) -> dict:
+    from .. import model_repo
+    return await model_repo.get_repo(r)
+
+
+@router.put("/model-repo", dependencies=[Depends(require_role("admin"))])
+async def set_model_repo(req: ModelRepoReq, r=Depends(deps.get)) -> dict:
+    from .. import model_repo
+    try:
+        return await model_repo.set_repo(r, req.model_dump())
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+
+
 # 改密已迁至 /api/users/me/password（多用户自助改密，写入用户库）

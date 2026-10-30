@@ -120,5 +120,8 @@ export const api = {
   opsActions: () => axios.get('/api/ops/actions').then(r => r.data),
   opsConfirm: (aid: string) => axios.post(`/api/ops/actions/confirm/${aid}`).then(r => r.data),
   opsExecute: (payload: object) => axios.post('/api/ops/actions/execute', payload).then(r => r.data),
-  opsConfigPut: (payload: object) => axios.put('/api/ops/config', payload).then(r => r.data)
+  opsConfigPut: (payload: object) => axios.put('/api/ops/config', payload).then(r => r.data),
+  // 全局模型仓库（NFS/Samba）
+  modelRepoGet: () => axios.get('/api/settings/model-repo').then(r => r.data),
+  modelRepoPut: (payload: object) => axios.put('/api/settings/model-repo', payload).then(r => r.data)
 }

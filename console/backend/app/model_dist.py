@@ -178,7 +178,14 @@ async def ensure_model(r, node: str, model: str, repo: str = "") -> str:
         await _emit(r, "WARN",
                     f"model ▸ {node} 上 {model} 目录存在但不完整（缺 config.json/权重），"
                     f"重新拉取补齐", node=node)
-    # 他机查找
+    # 第 1 级：全局模型仓库（NFS/Samba）——启用才尝试，失败/无货静默回落
+    from . import model_repo
+    try:
+        if await model_repo.repo_fetch(r, node, model):
+            return "repo"
+    except Exception as e:
+        await _emit(r, "WARN", f"model ▸ 全局仓库拉取失败（回落他机拷贝/在线拉）: {e}", node=node)
+    # 第 2 级：他机查找
     inv = {n: [m for m in ms if not m.endswith(".hs-part")]
            for n, ms in (await inventory(r)).items()}
     src = next((n for n, ms in inv.items() if n != node and model in ms), None)

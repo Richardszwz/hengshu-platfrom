@@ -193,6 +193,34 @@
       <p v-if="msg.ops" class="msg" :class="msg.opsOk ? 'ok' : 'bad'">{{ msg.ops }}</p>
     </div>
 
+    <!-- 全局模型仓库 -->
+    <div class="panel">
+      <div class="p-head">
+        <h3>全局模型仓库（NFS / Samba）</h3>
+        <span class="sub">启用后模型获取顺序：全局仓库 → 集群内他机拷贝 → 在线拉取；仓库不可用自动回落，不阻塞启动</span>
+      </div>
+      <div class="row">
+        <label><input type="checkbox" v-model="repo.enabled" /> 启用</label>
+        <select v-model="repo.type" class="inp sel" style="max-width:110px">
+          <option value="nfs">NFS</option>
+          <option value="samba">Samba</option>
+        </select>
+        <input v-model.trim="repo.url" class="inp"
+               :placeholder="repo.type === 'nfs' ? 'server:/export/models' : '//server/share/models'" />
+      </div>
+      <div class="row">
+        <input v-model.trim="repo.mount_point" class="inp" style="max-width:220px"
+               placeholder="节点挂载点（默认 /mnt/hengshu-models）" />
+        <template v-if="repo.type === 'samba'">
+          <input v-model.trim="repo.username" class="inp" style="max-width:140px" placeholder="用户名" />
+          <input v-model="repo.password" class="inp" style="max-width:160px" type="password"
+                 :placeholder="repo.password_set ? '已设置（留空不变）' : '密码'" />
+        </template>
+        <button class="btn" :disabled="busy" @click="saveRepo">保存</button>
+      </div>
+      <p v-if="msg.repo" class="msg" :class="msg.repoOk ? 'ok' : 'bad'">{{ msg.repo }}</p>
+    </div>
+
     <!-- 修改管理员密码 -->
     <div class="panel">
       <div class="p-head"><h3>修改管理员密码</h3><span class="sub">立即生效（Redis 覆盖环境变量哈希）；改后需重新登录</span></div>
@@ -296,7 +324,23 @@ const webhookUrl = ref('')
 const webhookSource = ref('none')
 const busy = ref(false)
 const msg = reactive({ webhook: '', webhookOk: false, pwd: '', pwdOk: false, users: '', lic: '', licOk: false,
-                       images: '', imagesOk: false, ops: '', opsOk: false })
+                       images: '', imagesOk: false, ops: '', opsOk: false, repo: '', repoOk: false })
+// 全局模型仓库
+const repo = reactive<any>({ enabled: false, type: 'nfs', url: '', mount_point: '/mnt/hengshu-models',
+                             username: '', password: '', password_set: false })
+async function loadRepo() {
+  try { Object.assign(repo, await api.modelRepoGet()) } catch { /* 静默 */ }
+}
+async function saveRepo() {
+  busy.value = true
+  try {
+    const d = await api.modelRepoPut({ ...repo })
+    Object.assign(repo, d); repo.password = ''
+    msg.repo = '已保存' + (repo.enabled ? '（下一级模型获取将先查仓库）' : '（已停用）'); msg.repoOk = true
+  } catch (e: any) {
+    msg.repo = '保存失败：' + (e?.response?.data?.detail || e?.message || e); msg.repoOk = false
+  } finally { busy.value = false }
+}
 // AutoOps 配置
 const opsCfg = reactive<any>({ autonomy_level: 1, l3_allow: {}, llm_endpoint: '', llm_model: '', log_keep_days: 7 })
 async function loadOpsCfg() {
@@ -561,7 +605,7 @@ function saveRefresh() {
 }
 
 onMounted(async () => {
-  load(); loadUsers(); imagesLoad(); loadOpsCfg()
+  load(); loadUsers(); imagesLoad(); loadOpsCfg(); loadRepo()
   await loadLic()
   if (enginePro.value) { cfgLoad(); embedStatusLoad(); nodesLoad() }
   else { nodesLoad() }
