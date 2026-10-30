@@ -188,6 +188,14 @@ async def ensure_model(r, node: str, model: str, repo: str = "") -> str:
         await copy_between_nodes(r, src, node, model)
         await _emit(r, "OK", f"model ▸ {model} 拷贝完成 {src} → {node}", node=node)
         return f"copy:{src}"
+    # 在线拉取前明示查找范围（防「X1 明明有」类困惑——路径/目录名不一致是常见根因）
+    probed = []
+    for n in inv:
+        conn_n = await r.hgetall(f"hs:conn:{n}")
+        probed.append(f"{n}:{models_root(conn_n)}")
+    await _emit(r, "INFO",
+                f"model ▸ 集群无 {model}（已查 {'; '.join(probed) or '无在线节点'}）——"
+                f"若模型在他机其他路径，请在该节点设置 models_mount 指向它", node=node)
     # 在线拉取
     repo = repo or (model if "/" in model else f"Qwen/{model}")
     addr = await _agent_addr(r, node)
