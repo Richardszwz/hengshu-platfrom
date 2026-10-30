@@ -106,6 +106,12 @@ async def install(r: aioredis.Redis, *, node_id: str, host: str, ssh_port: int,
                 await log("INFO", "install ▸ 用户不在 docker 组，自动回退 sudo -n docker")
             await log("OK", f"install ▸ Docker {docker_v}")
 
+            # 跨机纳管自检：回连地址是 localhost 而目标不是本机 → agent 必连不上 Redis
+            import re as _re
+            m = _re.search(r"redis://([^:/]+)", redis_advertise)
+            if m and m.group(1) in ("localhost", "127.0.0.1") and host not in ("localhost", "127.0.0.1"):
+                await log("WARN", "install ▸ Redis 回连地址是 localhost——跨机纳管时 Agent 必连不上！"
+                                  "请配置 console 环境变量 REDIS_ADVERTISE=redis://<console对外IP>:6379/0 后重装")
             gpu = await _run(conn, "nvidia-smi -L 2>/dev/null | head -1")
             if gpu:
                 await log("INFO", f"install ▸ GPU: {gpu}")

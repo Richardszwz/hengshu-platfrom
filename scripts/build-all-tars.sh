@@ -28,6 +28,7 @@ for comp in agent router console hse image-server; do
       --output "type=docker,dest=dist/$comp-$suffix.tar" \
       $EXTRA_ARGS \
       ${BASE_IMAGE:+--build-arg BASE_IMAGE=$BASE_IMAGE} \
+      ${NODE_IMAGE:+--build-arg NODE_IMAGE=$NODE_IMAGE} \
       "${CTX[$comp]}"
   done
 done

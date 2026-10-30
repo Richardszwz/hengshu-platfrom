@@ -1,5 +1,6 @@
 # 控制台：前端构建 → 后端运行时（多架构：amd64 管理节点 / arm64 管理节点）
-FROM node:20-slim AS frontend
+ARG NODE_IMAGE=node:20-slim
+FROM ${NODE_IMAGE} AS frontend
 WORKDIR /fe
 COPY frontend/package.json frontend/package-lock.json* ./
 RUN npm install --no-audit --no-fund
