@@ -128,21 +128,26 @@ async def launch_service(node_id: str, req: StartServiceReq, r=Depends(deps.get)
                                        f"svc ▸ {node_id}/{req.name} 模型就绪（{src}），下发启动",
                                        node=node_id)
             addr = await _agent_addr(node_id, r)
+            # 镜像预检（启动是低频操作，一次 has 调用代价可忽略）：
+            # 缺镜像 → 先他机内网拷贝，再镜像库——受理制下 agent 的错误进事件流不进 HTTP 响应，
+            # 靠 502 回包分支永远等不到，必须前置
+            try:
+                src_img = await model_dist.ensure_image(r, node_id, req.image)
+                if src_img != "local":
+                    await model_dist._emit(r, "OK",
+                                           f"svc ▸ {node_id} 镜像就绪（{src_img}）", node=node_id)
+            except Exception as e2:
+                # 他机无镜像 → console 镜像库分发；也失败则照常下发（agent 在线拉取）
+                await model_dist._emit(r, "INFO",
+                                       f"svc ▸ {node_id} 他机无镜像（{str(e2)[:80]}），尝试镜像库…",
+                                       node=node_id)
+                from .. import image_registry
+                try:
+                    await image_registry.push_image(r, node_id, req.image)
+                except Exception:
+                    pass
             async with httpx.AsyncClient(timeout=120.0, trust_env=False) as c:
                 resp = await c.post(f"{addr}/services/start", json=req.model_dump())
-                # 镜像缺失 → 先他机内网拷贝（快/省出口），再 console 镜像库分发，最后重试一次
-                if resp.status_code == 502 and "镜像拉取失败且本地不存在" in resp.text:
-                    from .. import image_registry
-                    try:
-                        src = await model_dist.ensure_image(r, node_id, req.image)
-                        await model_dist._emit(r, "OK",
-                                               f"svc ▸ {node_id} 镜像就绪（{src}）", node=node_id)
-                    except Exception as e2:
-                        await model_dist._emit(r, "INFO",
-                                               f"svc ▸ {node_id} 他机无镜像（{str(e2)[:80]}），镜像库分发中…",
-                                               node=node_id)
-                        await image_registry.push_image(r, node_id, req.image)
-                    resp = await c.post(f"{addr}/services/start", json=req.model_dump())
                 if resp.status_code != 200:
                     await model_dist._emit(r, "ERR",
                                            f"svc ▸ {node_id}/{req.name} 启动失败: {resp.text[:200]}",
