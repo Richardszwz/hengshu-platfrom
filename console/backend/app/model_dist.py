@@ -75,6 +75,7 @@ async def node_models(r, nid: str, *, complete_only: bool = True) -> list[str]:
             return out
     except Exception as e:
         log.warning("node_models %s failed: %s", nid, e)
+        await _emit(r, "WARN", f"model ▸ {nid} 模型清单获取失败: {str(e)[:150]}", node=nid)
         return []
 
 

@@ -636,7 +636,10 @@ class ModelsReq(BaseModel):
 
 @app.post("/models/list")
 async def models_list(req: ModelsReq) -> dict:
-    return {"models": await netinfo.list_models(req.host_dir)}
+    try:
+        return {"models": await netinfo.list_models(req.host_dir)}
+    except RuntimeError as e:
+        raise HTTPException(502, str(e)[:200]) from e
 
 
 class ModelDlReq(BaseModel):

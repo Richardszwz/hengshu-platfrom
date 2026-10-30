@@ -241,8 +241,13 @@ async def list_models(host_dir: str) -> list[dict]:
         proc = await asyncio.create_subprocess_exec(
             "docker", "run", "--rm", "-v", f"{host_dir}:/m:ro",
             _AGENT_IMAGE, "sh", "-c", cmd,
-            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
-        out, _ = await asyncio.wait_for(proc.communicate(), timeout=60.0)
+            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+        out, err = await asyncio.wait_for(proc.communicate(), timeout=60.0)
+        if proc.returncode != 0:
+            # 一次性容器失败必须显性化（挂载源不存在/权限/docker 链路）——静默返回空会让
+            # ensure_model 误判"无模型"而走在线拉取（X1 排障实录）
+            raise RuntimeError(f"列目录容器失败 rc={proc.returncode}: "
+                               f"{err.decode(errors='replace')[:200]}")
         for line in reversed(out.decode(errors="replace").strip().splitlines()):
             line = line.strip()
             if line.startswith("["):
@@ -250,7 +255,7 @@ async def list_models(host_dir: str) -> list[dict]:
         return []
     except Exception as e:
         log.warning("list_models failed: %s", e)
-        return []
+        raise RuntimeError(f"list_models({host_dir}) 失败: {e}") from e
 
 
 async def download_model(repo: str, host_dir: str, name: str,
