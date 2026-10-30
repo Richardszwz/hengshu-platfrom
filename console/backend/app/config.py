@@ -25,7 +25,21 @@ class Settings(BaseSettings):
     # SSH 推送安装
     agent_image: str = "hengshu/agent:latest"        # 镜像仓库路径（气隙=load tar）
     redis_advertise: str = ""                        # Agent 回连 Redis 地址；空=取 redis_url
-    install_tar_dir: str = ""                        # 气隙 tar 目录（P5），空=仓库模式
+    install_tar_dir: str = ""                        # 气隙 tar 目录（P5），空=自动探测仓库根 dist/
 
 
 settings = Settings()
+
+
+def resolve_tar_dir() -> str:
+    """气隙 tar 目录解析：显式配置优先；空则自动探测仓库根 dist/（console/backend/app → 上四级）。
+    探测到 agent-x86_64.tar 或 agent-aarch64.tar 才算有效——探测不到=仓库模式。"""
+    import os
+    if settings.install_tar_dir:
+        return settings.install_tar_dir
+    root = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
+    cand = os.path.join(root, "dist")
+    if os.path.isdir(cand) and any(
+            os.path.exists(os.path.join(cand, f"agent-{a}.tar")) for a in ("x86_64", "aarch64")):
+        return cand
+    return ""

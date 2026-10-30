@@ -8,6 +8,7 @@ import httpx
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
+from .. import config as config_mod
 from .. import deps, hooks
 from ..crypto import encrypt, use_credential
 from ..keys import CRED_PREFIX, INST_PREFIX, NODE_PREFIX
@@ -167,7 +168,7 @@ async def install_node(node_id: str, req: NodeAddReq, r=Depends(deps.get),
         private_key=req.private_key,
         agent_image=settings.agent_image,
         redis_advertise=redis_advertise,
-        tar_dir=settings.install_tar_dir or None)
+        tar_dir=settings.install_tar_dir or config_mod.resolve_tar_dir() or None)
     # Webhook 通知（HENGSHU_WEBHOOK_URL 设置时启用）
     await hooks.emit("install.result", {"node_id": node_id, **result})
     # 纳管成功后自动预置平台自研镜像（image-server 等；失败不阻塞纳管）
