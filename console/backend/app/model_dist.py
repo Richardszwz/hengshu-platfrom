@@ -114,8 +114,15 @@ async def copy_image_between_nodes(r, src: str, dst: str, image: str) -> None:
                 node=dst)
     async with asyncssh.connect(sh, port=sp, username=su, **skw) as s, \
                asyncssh.connect(dh, port=dp, username=du, **dkw) as d:
-        sp_ = await s.create_process(f"docker save {image}", encoding=None)
-        dp_ = await d.create_process("docker load", encoding=None)
+        # docker 权限探测（X1 类机器用户不在 docker 组，需 sudo -n 回退，与安装器同逻辑）
+        async def _docker_cmd(conn) -> str:
+            rc = (await conn.run("docker version --format '{{.Server.Version}}'",
+                                 check=False)).exit_status
+            return "docker" if rc == 0 else "sudo -n docker"
+        sdoc = await _docker_cmd(s)
+        ddoc = await _docker_cmd(d)
+        sp_ = await s.create_process(f"{sdoc} save {image}", encoding=None)
+        dp_ = await d.create_process(f"{ddoc} load", encoding=None)
         total = 0
         last = time.time()
         try:
@@ -138,7 +145,10 @@ async def copy_image_between_nodes(r, src: str, dst: str, image: str) -> None:
         src_rc = (await sp_.wait(check=False)).exit_status
         dst_rc = (await dp_.wait(check=False)).exit_status
         if src_rc or dst_rc:
-            raise RuntimeError(f"镜像拷贝失败 src_rc={src_rc} dst_rc={dst_rc}")
+            serr = (await sp_.stderr.read())[-200:] if src_rc else ""
+            derr = (await dp_.stderr.read())[-200:] if dst_rc else ""
+            raise RuntimeError(f"镜像拷贝失败 src_rc={src_rc} dst_rc={dst_rc} "
+                               f"src_err={serr} dst_err={derr}")
     await _emit(r, "OK", f"image ▸ {image} 拷贝完成 {src} → {dst}（{total / 2**30:.1f} GiB）",
                 node=dst)
 
@@ -168,7 +178,9 @@ async def ensure_image(r, node: str, image: str) -> str:
                     await copy_image_between_nodes(r, nid, node, image)
                     return f"copy:{nid}"
             except Exception as ex:
-                log.debug("images/has %s failed: %s", nid, ex)
+                log.warning("image copy from %s failed: %s", nid, ex)
+                await _emit(r, "WARN",
+                            f"image ▸ 从 {nid} 拷贝失败（试下一源）: {str(ex)[:150]}", node=node)
                 continue
     raise RuntimeError(f"集群内无节点有镜像 {image}")
 
