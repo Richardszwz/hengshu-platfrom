@@ -105,6 +105,74 @@ async def _cred(r, nid: str) -> tuple[str, int, str, dict]:
     return conn["host"], int(conn.get("port", "22")), conn.get("username", "root"), kw
 
 
+async def copy_image_between_nodes(r, src: str, dst: str, image: str) -> None:
+    """镜像跨节点拷贝：src docker save → SSH 流 → dst docker load（与模型拷贝同通道）。
+    用于目标机镜像站不通但集群内他机已有该镜像的场景（气隙/弱网刚需）。"""
+    sh, sp, su, skw = await _cred(r, src)
+    dh, dp, du, dkw = await _cred(r, dst)
+    await _emit(r, "INFO", f"image ▸ {dst} 缺 {image}，从 {src} 内网拷贝开始（大镜像需数分钟）",
+                node=dst)
+    async with asyncssh.connect(sh, port=sp, username=su, **skw) as s, \
+               asyncssh.connect(dh, port=dp, username=du, **dkw) as d:
+        sp_ = await s.create_process(f"docker save {image}", encoding=None)
+        dp_ = await d.create_process("docker load", encoding=None)
+        total = 0
+        last = time.time()
+        try:
+            while True:
+                chunk = await sp_.stdout.read(1 << 20)
+                if not chunk:
+                    break
+                dp_.stdin.write(chunk)
+                await dp_.stdin.drain()
+                total += len(chunk)
+                if time.time() - last > 20:
+                    await _emit(r, "INFO",
+                                f"image ▸ {image} 拷贝中 {src}→{dst} 已 {total / 2**30:.1f} GiB",
+                                node=dst)
+                    last = time.time()
+            dp_.stdin.write_eof()
+        except (OSError, asyncssh.Error) as e:
+            raise RuntimeError(f"镜像流传输中断 {src}→{dst}（已传 {total / 2**30:.1f} GiB）: "
+                               f"{type(e).__name__} {e}") from e
+        src_rc = (await sp_.wait(check=False)).exit_status
+        dst_rc = (await dp_.wait(check=False)).exit_status
+        if src_rc or dst_rc:
+            raise RuntimeError(f"镜像拷贝失败 src_rc={src_rc} dst_rc={dst_rc}")
+    await _emit(r, "OK", f"image ▸ {image} 拷贝完成 {src} → {dst}（{total / 2**30:.1f} GiB）",
+                node=dst)
+
+
+async def ensure_image(r, node: str, image: str) -> str:
+    """确保 node 上有镜像：先问本机（agent /images/has），缺则找他机有该镜像的节点内网拷贝。
+    返回 local / copy:<src>；找不到任何源抛异常（调用方回落 console 镜像库/在线拉）。"""
+    addr = await _agent_addr(r, node)
+    if not addr:
+        raise RuntimeError(f"节点 {node} Agent 不可达")
+    async with httpx.AsyncClient(timeout=20.0, trust_env=False) as c:
+        if (await c.post(f"{addr}/images/has", json={"image": image})).json().get("present"):
+            return "local"
+        # 找在线他机谁有
+        for ck in await r.keys("hs:conn:*"):
+            nid = ck.removeprefix("hs:conn:")
+            if nid == node or await r.get(f"hs:node_del:{nid}"):
+                continue
+            h = await r.hgetall(f"hs:node:{nid}")
+            if not h or int(h.get("last_seen", "0")) < time.time() - 20:
+                continue
+            a2 = await _agent_addr(r, nid)
+            if not a2:
+                continue
+            try:
+                if (await c.post(f"{a2}/images/has", json={"image": image})).json().get("present"):
+                    await copy_image_between_nodes(r, nid, node, image)
+                    return f"copy:{nid}"
+            except Exception as ex:
+                log.debug("images/has %s failed: %s", nid, ex)
+                continue
+    raise RuntimeError(f"集群内无节点有镜像 {image}")
+
+
 async def copy_between_nodes(r, src: str, dst: str, model: str) -> None:
     """内网 tar 流拷贝（经控制台中转）：src:models_root/model → dst:models_root/model。
 
