@@ -68,6 +68,13 @@ def test_rule_port_conflict_and_image_missing():
     assert "image-missing" in h2
 
 
+def test_rule_kv_insufficient():
+    h = _hit("N1", [_ev("svc_start_failed",
+                        "启动失败: ValueError: 5.62 GiB KV cache is needed, which is larger than available")])
+    assert "vllm-kv-insufficient" in h
+    assert "max-model-len" in h["vllm-kv-insufficient"]["suggest_commands"][0]
+
+
 # ---------- 指标型规则 ----------
 
 def test_rule_kv_cache_high_sustained():

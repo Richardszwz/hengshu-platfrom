@@ -1,0 +1,15 @@
+id: vllm-kv-insufficient
+name: 显存不足以支撑请求的上下文长度（KV cache 缺口）
+severity: high
+match:
+  event_type: svc_start_failed
+  log_contains: ["KV cache is needed"]
+diagnosis: >
+  模型权重加载成功，但剩余显存不足以支撑 max_model_len 所需的 KV cache。
+  这不是模型文件问题——是「权重 + 上下文长度」超出了卡的显存预算。
+  vllm 日志里会给出可用的最大长度（estimated maximum model length）。
+suggest_commands:
+  - "启动命令加 --max-model-len <值>（取日志里 estimated maximum 的 80%，如 32768）"
+  - "或提高 --gpu-memory-utilization（如 0.92→0.95，余量薄不推荐）"
+  - "或换更小的量化版本（AWQ/GPTQ/FP8 权重减半，KV 空间翻倍）"
+auto_fix: null
