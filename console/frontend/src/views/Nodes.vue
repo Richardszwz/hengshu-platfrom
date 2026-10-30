@@ -333,6 +333,8 @@
         <label>主机地址（IP/主机名）<input v-model.trim="conn.hostname" class="inp" /></label>
         <label>SSH 端口 <input v-model.number="conn.ssh_port" class="inp" type="number" /></label>
         <label>SSH 用户 <input v-model.trim="conn.username" class="inp" /></label>
+        <label>模型根挂载 <input v-model.trim="conn.models_mount" class="inp"
+               placeholder="/home/models:/models:ro（留空=按 SSH 用户推导 /home/<user>/models）" /></label>
         <label>新密码 / 私钥（留空 = 不换凭证）
           <textarea v-model="conn.secret" class="inp env-inp" rows="2" placeholder="留空保持不变"></textarea></label>
         <p v-if="connError" class="err">{{ connError }}</p>
@@ -490,13 +492,14 @@ async function stopAgent(n: any) {
 const connOpen = ref(false)
 const connBusy = ref(false)
 const connError = ref('')
-const conn = reactive({ node_id: '', hostname: '', ssh_port: 22, username: '', secret: '' })
+const conn = reactive({ node_id: '', hostname: '', ssh_port: 22, username: '', secret: '', models_mount: '' })
 
 function openConn(n: any) {
   conn.node_id = n.node_id
   conn.hostname = n.ssh_host || n.hostname || ''
   conn.ssh_port = n.ssh_port || 22
   conn.username = n.ssh_user || ''
+  conn.models_mount = n.models_mount || ''
   conn.secret = ''
   connError.value = ''
   connOpen.value = true
@@ -507,7 +510,8 @@ async function submitConn() {
   if (!conn.hostname || !conn.username) { connError.value = '主机地址/SSH 用户必填'; return }
   connBusy.value = true
   try {
-    const payload: any = { hostname: conn.hostname, ssh_port: conn.ssh_port, username: conn.username }
+    const payload: any = { hostname: conn.hostname, ssh_port: conn.ssh_port, username: conn.username,
+                           models_mount: conn.models_mount }
     const sec = conn.secret.trim()
     if (sec) {
       if (sec.includes('PRIVATE KEY')) payload.private_key = sec

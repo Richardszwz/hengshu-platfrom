@@ -81,6 +81,7 @@ async def list_nodes(r=Depends(deps.get)) -> dict:
             "ssh_host": conn.get("host", ""),
             "ssh_port": int(conn.get("port", "22")),
             "ssh_user": conn.get("username", ""),
+            "models_mount": conn.get("models_mount", ""),
             "arch": "",
             "status": "pending",
             "last_seen": 0,
@@ -95,6 +96,7 @@ class ConnUpdateReq(BaseModel):
     username: str = Field(min_length=1)
     password: str | None = None      # 留空 = 不换凭证
     private_key: str | None = None
+    models_mount: str | None = None  # 模型根挂载（如 /home/models:/models:ro）；None=不动，空串=清除回推导默认
 
 
 @router.put("/{node_id}/conn", dependencies=[Depends(require_role("operator")), Depends(require_active_base)])
@@ -103,13 +105,19 @@ async def update_conn(node_id: str, req: ConnUpdateReq, r=Depends(deps.get)) -> 
     exists = await r.exists(f"hs:conn:{node_id}") or await r.exists(f"{NODE_PREFIX}{node_id}")
     if not exists:
         raise HTTPException(404, "节点未登记")
-    await r.hset(f"hs:conn:{node_id}", mapping={
-        "host": req.hostname, "port": str(req.ssh_port), "username": req.username})
+    mapping = {"host": req.hostname, "port": str(req.ssh_port), "username": req.username}
+    if req.models_mount is not None:
+        mm = req.models_mount.strip()
+        if mm and not mm.startswith("/"):
+            raise HTTPException(400, "模型挂载须为绝对路径（如 /home/models:/models:ro）")
+        mapping["models_mount"] = mm
+    await r.hset(f"hs:conn:{node_id}", mapping=mapping)
     cred_updated = False
     if req.password or req.private_key:
         await r.set(f"{CRED_PREFIX}{node_id}", encrypt(req.private_key or req.password or ""))
         cred_updated = True
-    return {"updated": node_id, "host": req.hostname, "credential_updated": cred_updated}
+    return {"updated": node_id, "host": req.hostname, "credential_updated": cred_updated,
+            "models_mount": mapping.get("models_mount")}
 
 
 @router.post("", dependencies=[Depends(require_role("operator")), Depends(require_active_base)])
