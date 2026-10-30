@@ -287,11 +287,15 @@ async def _cleanup_node_host(r, node_id: str) -> dict:
         async with await _ssh_connect(r, node_id, action="节点运维操作") as c:
             out = await c.run(
                 "names=$(docker ps -a --format '{{.Names}}' | grep -E '^(hs-|hengshu-)' || true); "
-                "echo \"found:$names\"; "
-                "if [ -n \"$names\" ]; then echo \"$names\" | xargs -r docker rm -f 2>&1; fi; "
+                "echo found:$names; "
+                "if [ -n \"$names\" ]; then echo $names | xargs -r docker rm -f 2>&1; fi; "
                 "docker volume rm hengshu-agent-data >/dev/null 2>&1 || true; "
+                # 平台镜像一并清除（只认 hengshu/ 前缀，不碰用户自己的镜像）
+                "imgs=$(docker images --format '{{.Repository}}:{{.Tag}}' | grep '^hengshu/' || true); "
+                "echo imgs:$imgs; "
+                "if [ -n \"$imgs\" ]; then echo $imgs | xargs -r docker rmi -f 2>&1 | tail -2; fi; "
                 "rm -rf /tmp/hengshu-img/* >/dev/null 2>&1 || true; "
-                "echo done", timeout=60)
+                "echo done", timeout=120)
             txt = (out.stdout or "") + (out.stderr or "")
             found = ""
             for line in txt.splitlines():
