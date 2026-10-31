@@ -47,18 +47,16 @@ def sample() -> dict:
 
 
 def _sample_nvm(nvm) -> dict:
-    from pynvml import (
-        nvmlDeviceGetHandleByIndex,
-        nvmlDeviceGetMemoryInfo,
-        nvmlDeviceGetPowerUsage,
-        nvmlDeviceGetTemperature,
-        nvmlDeviceGetUtilizationRates,
-    )
+    """nvm 为 pynvml 模块对象（测试可注入 fake）。"""
+    nvmlDeviceGetHandleByIndex = nvm.nvmlDeviceGetHandleByIndex
+    nvmlDeviceGetMemoryInfo = nvm.nvmlDeviceGetMemoryInfo
+    nvmlDeviceGetPowerUsage = nvm.nvmlDeviceGetPowerUsage
+    nvmlDeviceGetTemperature = nvm.nvmlDeviceGetTemperature
+    nvmlDeviceGetUtilizationRates = nvm.nvmlDeviceGetUtilizationRates
     util_sum = vram_sum = temp_max = power_sum = 0.0
     count = 0
     try:
-        from pynvml import nvmlDeviceGetCount
-        count = nvmlDeviceGetCount()
+        count = nvm.nvmlDeviceGetCount()
     except Exception:
         count = 1
     mem_total_max = 0.0
@@ -98,9 +96,8 @@ def _sample_nvm(nvm) -> dict:
     # GPU 名称（多机 TP 并行编排要按卡数/型号做同构校验）
     gpu_name = ""
     try:
-        from pynvml import nvmlDeviceGetName
         if count:
-            gpu_name = nvmlDeviceGetName(nvmlDeviceGetHandleByIndex(0))
+            gpu_name = nvm.nvmlDeviceGetName(nvmlDeviceGetHandleByIndex(0))
             if isinstance(gpu_name, bytes):
                 gpu_name = gpu_name.decode()
     except Exception:
