@@ -1,0 +1,29 @@
+"""崩溃日志 → 人话诊断（纯函数，无依赖，供 main 与测试直接 import）。"""
+from __future__ import annotations
+
+import re
+
+CRASH_PATTERNS = [
+    ("CUDA out of memory", "显存不足（OOM）：权重+KV 超出卡的容量——降 max-model-len / 换量化版 / 多卡 TP"),
+    ("KV cache is needed", "KV cache 缺口：上下文长度超显存预算——降 --max-model-len"),
+    ("no kernel image is available", "GPU 架构不被支持（sm 版本太新/太旧）——换适配的推理镜像"),
+    ("address already in use", "端口被占用——换端口或停掉占用进程"),
+    ("No such file or directory", "模型路径不存在或挂载不对——检查卷挂载与模型目录名"),
+    ("NCCL", "NCCL 通信错误——多卡/多机场景查网卡与驱动"),
+    ("engine core initialization failed", None),   # 兜底模式不直接出诊断，等更具体的命中
+]
+
+
+def diagnose(lines: list[str]) -> str:
+    """崩溃日志提炼人话诊断（匹配首个已知模式，尾部 40 行）。无匹配返回空串。"""
+    tail = "\n".join(lines[-40:])
+    for pat, diag in CRASH_PATTERNS:
+        if pat.lower() in tail.lower():
+            if diag is None:
+                continue
+            extra = ""
+            m = re.search(r"estimated maximum model length is (\d+)", tail)
+            if m:
+                extra = f"（vllm 建议上限 {m.group(1)}）"
+            return f"诊断：{diag}{extra}"
+    return ""

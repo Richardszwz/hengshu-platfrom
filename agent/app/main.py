@@ -30,6 +30,7 @@ from .collectors.tgi import TgiCollector
 from .collectors.trt import TrtCollector
 from .collectors.vllm import VllmCollector
 from .config import settings
+from .diagnose import diagnose as _diagnose
 from .service_ctl import ServiceCtl, StartRequest, container_state, is_running
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s")
@@ -163,8 +164,12 @@ async def _inst_status(name: str, iid: str) -> str:
         status = "stopped"
     prev = _INST_STATUS.get(iid)
     if status == "crashing" and prev != "crashing":
-        lines = await ctl.logs(name, 8)
-        await _push_event("ERR", f"svc ▸ {name} 进入崩溃循环（重启 {restarts} 次），日志尾部：")
+        lines = await ctl.logs(name, 30)
+        diag = _diagnose(lines)
+        if diag:
+            await _push_event("ERR", f"svc ▸ {name} 进入崩溃循环（重启 {restarts} 次）。{diag}")
+        else:
+            await _push_event("ERR", f"svc ▸ {name} 进入崩溃循环（重启 {restarts} 次），日志尾部：")
         for ln in lines[-8:]:
             await _push_event("ERR", f"  │ {ln[:300]}")
     _INST_STATUS[iid] = status
@@ -177,8 +182,13 @@ async def _watch_started(req: StartRequest) -> None:
         await asyncio.sleep(wait)
         if await is_running(req.name):
             return
-        lines = await ctl.logs(req.name, 12)
-        await _push_event("ERR", f"svc ▸ {req.name} 容器未存活（巡检 {wait}s），日志尾部：")
+        lines = await ctl.logs(req.name, 30)
+        diag = _diagnose(lines)
+        head = f"svc ▸ {req.name} 容器未存活（巡检 {wait}s）"
+        if diag:
+            await _push_event("ERR", f"{head}。{diag}")
+        else:
+            await _push_event("ERR", f"{head}，日志尾部：")
         for ln in lines[-12:]:
             await _push_event("ERR", f"  │ {ln[:300]}")
         return
@@ -561,6 +571,7 @@ async def heartbeat_loop() -> None:
                 "agent_addr": f"http://{_advertise_host()}:{settings.agent_port}",
                 "m_temp": str(sysm.get("temp", 0.0)),
                 "m_power": str(sysm.get("power", 0.0)),
+                "vram_total_gb": str(sysm.get("vram_total_gb", 0.0)),
                 "gpu_count": str(sysm.get("gpu_count", 0)),
                 "gpu_name": str(sysm.get("gpu_name", "")),
                 "nics": json.dumps(_NICS_CACHE, ensure_ascii=False),

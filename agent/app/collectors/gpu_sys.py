@@ -108,6 +108,7 @@ def _sample_nvm(nvm) -> dict:
         "gpu_count": count,
         "gpu_name": gpu_name,
         "vram": vram_pct,
+        "vram_total_gb": round(mem_total_max / 1e9, 1) if mem_total_max else 0.0,
         "temp": temp_max,
         "power": round(power_sum, 1),
     }

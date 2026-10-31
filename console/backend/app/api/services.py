@@ -127,6 +127,12 @@ async def launch_service(node_id: str, req: StartServiceReq, r=Depends(deps.get)
                 await model_dist._emit(r, "OK",
                                        f"svc ▸ {node_id}/{req.name} 模型就绪（{src}），下发启动",
                                        node=node_id)
+                # 显存预检：权重 vs 有效显存（TP 感知），装不下直接拦截不反复崩
+                veto = await model_dist.preflight_vram(r, node_id, m.group(1), req.start_cmd)
+                if veto:
+                    await model_dist._emit(r, "ERR", f"svc ▸ {node_id}/{req.name} {veto}",
+                                           node=node_id)
+                    return
             addr = await _agent_addr(node_id, r)
             # 镜像预检（启动是低频操作，一次 has 调用代价可忽略）：
             # 缺镜像 → 先他机内网拷贝，再镜像库——受理制下 agent 的错误进事件流不进 HTTP 响应，

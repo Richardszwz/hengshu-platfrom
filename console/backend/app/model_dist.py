@@ -153,6 +153,51 @@ async def copy_image_between_nodes(r, src: str, dst: str, image: str) -> None:
                 node=dst)
 
 
+async def preflight_vram(r, node: str, model: str, start_cmd: str) -> str | None:
+    """启动前显存预检：模型权重体积 vs 节点有效显存（TP 多卡合计）。
+    返回 None=放行；返回字符串=拦截原因（调用方拒启）。
+    数据缺失（旧 agent 无 vram_total_gb / 模型大小未知）一律放行——预检是护栏不是闸门。"""
+    import re as _re
+    h = await r.hgetall(f"hs:node:{node}")
+    per_card = float(h.get("vram_total_gb") or 0)
+    if per_card <= 0:
+        return None
+    tp = 1
+    m = _re.search(r"--tensor-parallel-size[= ]+(\d+)", start_cmd or "")
+    if m:
+        tp = max(1, int(m.group(1)))
+    budget = per_card * min(tp, int(h.get("gpu_count") or 1)) * 0.80
+    # 模型权重体积：目标节点（已有则准）或任一在线节点的清单
+    size_gb = 0.0
+    for nid in {node, *(await inventory(r)).keys()}:
+        try:
+            addr = await _agent_addr(r, nid)
+            conn = await r.hgetall(f"hs:conn:{nid}")
+            if not addr or not conn:
+                continue
+            async with httpx.AsyncClient(timeout=30.0, trust_env=False) as c:
+                d = (await c.post(f"{addr}/models/list",
+                                  json={"host_dir": models_root(conn)})).json()
+            for it in d.get("models", []):
+                if it.get("name") == model and it.get("size_mb"):
+                    size_gb = it["size_mb"] / 1024
+                    break
+            if size_gb:
+                break
+        except Exception as ex:
+            log.debug("preflight size probe %s failed: %s", nid, ex)
+            continue
+    if size_gb <= 0:
+        return None
+    need = size_gb * 1.25     # 权重 + CUDA graph/激活等运行开销的经验系数
+    if need > budget:
+        return (f"显存预检拦截：{model} 权重 {size_gb:.1f} GiB ×1.25 开销系数 = {need:.1f} GiB，"
+                f"超过 {node} 有效显存预算 {budget:.1f} GiB"
+                f"（{int(h.get('gpu_count') or 1)} 卡 × {per_card:.0f} GB × TP{tp} × 0.8）。"
+                f"建议：--tensor-parallel-size 多卡分摊 / 换更强量化版本 / 换大显存节点")
+    return None
+
+
 async def ensure_image(r, node: str, image: str) -> str:
     """确保 node 上有镜像：先问本机（agent /images/has），缺则找他机有该镜像的节点内网拷贝。
     返回 local / copy:<src>；找不到任何源抛异常（调用方回落 console 镜像库/在线拉）。"""
