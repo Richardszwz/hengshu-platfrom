@@ -121,6 +121,7 @@ async def start_docker(req: StartRequest) -> str:
         "--restart", "unless-stopped",
         "--gpus", "all",
         "--shm-size", shm,
+        "--ipc=host",           # 多卡 TP NCCL POSIX shm 段跨进程 attach 必需（vllm 官方多卡示例标配）
         "--entrypoint", "sh",   # 覆盖镜像 ENTRYPOINT（vllm-openai 等镜像自带 entrypoint 会把命令吞成参数）
         "-p", f"{req.port}:{req.port}",
         "-w", req.workdir,
