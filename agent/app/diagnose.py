@@ -17,19 +17,10 @@ CRASH_PATTERNS = [
 
 
 def diagnose(lines: list[str]) -> str:
-    """崩溃日志提炼人话诊断（匹配首个已知模式，尾部 40 行）。无匹配返回空串。"""
+    """崩溃日志提炼人话诊断。NCCL 深挖（传输层信号）优先于通用模式表。"""
     tail = "\n".join(lines[-40:])
-    for pat, diag in CRASH_PATTERNS:
-        if pat.lower() in tail.lower():
-            if diag is None:
-                continue
-            extra = ""
-            m = re.search(r"estimated maximum model length is (\d+)", tail)
-            if m:
-                extra = f"（vllm 建议上限 {m.group(1)}）"
-            return f"诊断：{diag}{extra}"
-    # NCCL 深挖：unhandled system error 时解析传输层信号给精确建议（检测+建议，不硬改 env）
-    full = "\n".join(lines)                 # P2P/SHM 信号在日志中段，深挖看全量
+    # NCCL 深挖优先：P2P/SHM 信号能给出比通用模式精确得多的建议
+    full = "\n".join(lines)
     if "nccl error" in full.lower() or "nccl" in full.lower():
         p2p_dead = "isAllDirectP2p 0" in full or "isAllCudaP2p 0" in full
         shm_dead = "ncclOsShmOpen" in full and "failed" in full.lower()
@@ -43,4 +34,13 @@ def diagnose(lines: list[str]) -> str:
         if p2p_dead:
             return ("诊断：NCCL P2P 直传不可用（该机型无 NVLink/PCIe P2P 未开）——"
                     "建议环境变量加 NCCL_P2P_DISABLE=1（走共享内存）")
+    for pat, diag in CRASH_PATTERNS:
+        if pat.lower() in tail.lower():
+            if diag is None:
+                continue
+            extra = ""
+            m = re.search(r"estimated maximum model length is (\d+)", tail)
+            if m:
+                extra = f"（vllm 建议上限 {m.group(1)}）"
+            return f"诊断：{diag}{extra}"
     return ""
