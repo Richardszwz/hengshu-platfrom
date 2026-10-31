@@ -6,6 +6,7 @@
 """
 from __future__ import annotations
 
+import json
 import os
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -75,6 +76,30 @@ async def test_webhook(r=Depends(deps.get)) -> dict:
         raise HTTPException(400, "未配置 webhook 地址")
     await hooks.emit("settings.test", {"msg": "衡枢 webhook 连通测试"})
     return {"sent": True, "url": url}
+
+
+class RouterCfgReq(BaseModel):
+    scheduler_mode: str | None = None          # v1 | v2 | shadow
+    sched_v2_w_waiting: float | None = None
+    sched_v2_w_kv: float | None = None
+    sched_v2_w_ttft: float | None = None
+
+
+@router.get("/router-cfg", dependencies=[Depends(require_role("admin"))])
+async def get_router_cfg(r=Depends(deps.get)) -> dict:
+    raw = await r.get("hs:settings:router_cfg")
+    return json.loads(raw) if raw else {}
+
+
+@router.put("/router-cfg", dependencies=[Depends(require_role("admin"))])
+async def set_router_cfg(req: RouterCfgReq, r=Depends(deps.get)) -> dict:
+    cfg = {k: v for k, v in req.model_dump().items() if v is not None}
+    if "scheduler_mode" in cfg and cfg["scheduler_mode"] not in ("v1", "v2", "shadow"):
+        raise HTTPException(400, "scheduler_mode 须为 v1/v2/shadow")
+    cur = json.loads(await r.get("hs:settings:router_cfg") or "{}")
+    cur.update(cfg)
+    await r.set("hs:settings:router_cfg", json.dumps(cur))
+    return {**cur, "note": "router 60s 内自动生效（无需重启）"}
 
 
 class ModelRepoReq(BaseModel):

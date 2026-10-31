@@ -51,6 +51,29 @@ async def _startup() -> None:
                     or os.path.join(settings.data_dir, "usage-wal.jsonl"))
     t = asyncio.create_task(replay_loop(_wal, _redis, settings.wal_replay_interval))
     t.add_done_callback(lambda *_: None)   # 持引用防 GC 提前回收后台任务
+    # 平台级高级参数：redis 覆盖（系统设置面板可改，60s 生效，无需重启）
+    t2 = asyncio.create_task(_cfg_override_loop(_redis))
+    t2.add_done_callback(lambda *_: None)
+
+
+async def _cfg_override_loop(r) -> None:
+    """读 hs:settings:router_cfg 覆盖调度参数（scheduler_mode / v2 权重）。"""
+    import json as _json
+    while True:
+        try:
+            raw = await r.get("hs:settings:router_cfg")
+            if raw:
+                cfg = _json.loads(raw)
+                if cfg.get("scheduler_mode") in ("v1", "v2", "shadow"):
+                    settings.scheduler_mode = cfg["scheduler_mode"]
+                for k_env, k_cfg in (("sched_v2_w_waiting", "sched_v2_w_waiting"),
+                                     ("sched_v2_w_kv", "sched_v2_w_kv"),
+                                     ("sched_v2_w_ttft", "sched_v2_w_ttft")):
+                    if isinstance(cfg.get(k_cfg), (int, float)):
+                        setattr(settings, k_env, float(cfg[k_cfg]))
+        except Exception:
+            pass
+        await asyncio.sleep(60)
 
 
 # ---------- 依赖 ----------

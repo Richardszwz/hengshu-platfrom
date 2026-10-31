@@ -335,6 +335,8 @@
         <label>SSH 用户 <input v-model.trim="conn.username" class="inp" /></label>
         <label>模型根挂载 <input v-model.trim="conn.models_mount" class="inp"
                placeholder="/home/models:/models:ro（留空=按 SSH 用户推导 /home/<user>/models）" /></label>
+        <label>共享内存 --shm-size <input v-model.trim="conn.agent_shm_size" class="inp"
+               placeholder="默认 8g（多卡 TP/大模型 NCCL 需要；格式 8g / 2048m）" /></label>
         <label>新密码 / 私钥（留空 = 不换凭证）
           <textarea v-model="conn.secret" class="inp env-inp" rows="2" placeholder="留空保持不变"></textarea></label>
         <p v-if="connError" class="err">{{ connError }}</p>
@@ -492,7 +494,7 @@ async function stopAgent(n: any) {
 const connOpen = ref(false)
 const connBusy = ref(false)
 const connError = ref('')
-const conn = reactive({ node_id: '', hostname: '', ssh_port: 22, username: '', secret: '', models_mount: '' })
+const conn = reactive({ node_id: '', hostname: '', ssh_port: 22, username: '', secret: '', models_mount: '', agent_shm_size: '' })
 
 function openConn(n: any) {
   conn.node_id = n.node_id
@@ -500,6 +502,7 @@ function openConn(n: any) {
   conn.ssh_port = n.ssh_port || 22
   conn.username = n.ssh_user || ''
   conn.models_mount = n.models_mount || ''
+  conn.agent_shm_size = n.agent_shm_size || ''
   conn.secret = ''
   connError.value = ''
   connOpen.value = true
@@ -511,7 +514,7 @@ async function submitConn() {
   connBusy.value = true
   try {
     const payload: any = { hostname: conn.hostname, ssh_port: conn.ssh_port, username: conn.username,
-                           models_mount: conn.models_mount }
+                           models_mount: conn.models_mount, agent_shm_size: conn.agent_shm_size }
     const sec = conn.secret.trim()
     if (sec) {
       if (sec.includes('PRIVATE KEY')) payload.private_key = sec

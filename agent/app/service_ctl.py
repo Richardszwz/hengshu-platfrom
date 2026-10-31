@@ -33,6 +33,8 @@ class StartRequest(BaseModel):
     kind: str = "chat"
     # 健康探测路径（自定义框架用）：空=按类型默认（vllm /health；custom /）
     health_path: str = ""
+    # 共享内存大小（多卡 TP/大模型 NCCL 需要）：空=agent 默认 8g（env AGENT_SHM_SIZE 可调默认）
+    shm_size: str = ""
 
 
 def _backend() -> str:
@@ -109,7 +111,11 @@ async def start_docker(req: StartRequest) -> str:
         if len(parts) in (2, 3) and parts[0].startswith("/") and parts[1].startswith("/"):
             vol_flags += ["-v", vol]
     import os as _os
-    shm = _os.getenv("AGENT_SHM_SIZE", "8g")   # 多卡 TP/大模型 NCCL 共享内存需要大 /dev/shm（默认 64M 必崩）
+    import re as _re
+    # 共享内存：请求指定 > 节点 env 默认 > 8g（白名单格式防注入）
+    shm = req.shm_size or _os.getenv("AGENT_SHM_SIZE", "8g")
+    if not _re.fullmatch(r"\d+[mgMG]", shm):
+        shm = "8g"
     rc, out = await _run([
         "docker", "run", "-d", "--name", name,
         "--restart", "unless-stopped",

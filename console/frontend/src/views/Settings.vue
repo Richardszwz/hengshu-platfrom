@@ -221,6 +221,27 @@
       <p v-if="msg.repo" class="msg" :class="msg.repoOk ? 'ok' : 'bad'">{{ msg.repo }}</p>
     </div>
 
+    <!-- 高级参数（router 调度，redis 覆盖 60s 生效） -->
+    <div class="panel">
+      <div class="p-head">
+        <h3>高级参数 · 调度</h3>
+        <span class="sub">改动 60 秒内全集群生效，无需重启。v2=排队/KV/窗口TTFT 打分；shadow=v1 生效+v2 同步计分对照</span>
+      </div>
+      <div class="row">
+        <select v-model="rcfg.scheduler_mode" class="inp sel" style="max-width:150px">
+          <option value="v1">v1（默认线性加权）</option>
+          <option value="v2">v2（队列/KV/TTFT）</option>
+          <option value="shadow">shadow（v1 生效+v2 对照）</option>
+        </select>
+        <input v-model.number="rcfg.sched_v2_w_waiting" class="inp" style="max-width:110px" type="number" step="0.05" title="v2 权重·排队" placeholder="w排队 0.45" />
+        <input v-model.number="rcfg.sched_v2_w_kv" class="inp" style="max-width:110px" type="number" step="0.05" title="v2 权重·KV" placeholder="wKV 0.30" />
+        <input v-model.number="rcfg.sched_v2_w_ttft" class="inp" style="max-width:110px" type="number" step="0.05" title="v2 权重·TTFT" placeholder="wTTFT 0.25" />
+        <button class="btn" :disabled="busy" @click="saveRcfg">保存</button>
+      </div>
+      <p class="sub" style="margin-top:6px">节点级参数（如 --shm-size）在 节点管理 → 修改连接 里按节点设置。</p>
+      <p v-if="msg.rcfg" class="msg" :class="msg.rcfgOk ? 'ok' : 'bad'">{{ msg.rcfg }}</p>
+    </div>
+
     <!-- 修改管理员密码 -->
     <div class="panel">
       <div class="p-head"><h3>修改管理员密码</h3><span class="sub">立即生效（Redis 覆盖环境变量哈希）；改后需重新登录</span></div>
@@ -324,7 +345,27 @@ const webhookUrl = ref('')
 const webhookSource = ref('none')
 const busy = ref(false)
 const msg = reactive({ webhook: '', webhookOk: false, pwd: '', pwdOk: false, users: '', lic: '', licOk: false,
-                       images: '', imagesOk: false, ops: '', opsOk: false, repo: '', repoOk: false })
+                       images: '', imagesOk: false, ops: '', opsOk: false, repo: '', repoOk: false,
+                       rcfg: '', rcfgOk: false })
+// 高级参数（router 调度）
+const rcfg = reactive<any>({ scheduler_mode: '', sched_v2_w_waiting: null, sched_v2_w_kv: null, sched_v2_w_ttft: null })
+async function loadRcfg() {
+  try { Object.assign(rcfg, await api.routerCfgGet()) } catch { /* 静默 */ }
+}
+async function saveRcfg() {
+  busy.value = true
+  try {
+    const payload: any = {}
+    if (rcfg.scheduler_mode) payload.scheduler_mode = rcfg.scheduler_mode
+    for (const k of ['sched_v2_w_waiting', 'sched_v2_w_kv', 'sched_v2_w_ttft']) {
+      if (typeof rcfg[k] === 'number') payload[k] = rcfg[k]
+    }
+    const d = await api.routerCfgPut(payload)
+    msg.rcfg = '已保存（' + (d.note || '生效中') + '）'; msg.rcfgOk = true
+  } catch (e: any) {
+    msg.rcfg = '保存失败：' + (e?.response?.data?.detail || e?.message || e); msg.rcfgOk = false
+  } finally { busy.value = false }
+}
 // 全局模型仓库
 const repo = reactive<any>({ enabled: false, type: 'nfs', url: '', mount_point: '/mnt/hengshu-models',
                              username: '', password: '', password_set: false })
@@ -605,7 +646,7 @@ function saveRefresh() {
 }
 
 onMounted(async () => {
-  load(); loadUsers(); imagesLoad(); loadOpsCfg(); loadRepo()
+  load(); loadUsers(); imagesLoad(); loadOpsCfg(); loadRepo(); loadRcfg()
   await loadLic()
   if (enginePro.value) { cfgLoad(); embedStatusLoad(); nodesLoad() }
   else { nodesLoad() }

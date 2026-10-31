@@ -42,6 +42,7 @@ class StartServiceReq(BaseModel):
     kind: str = "chat"
     # 自定义框架健康探测路径（空=类型默认）
     health_path: str = ""
+    shm_size: str = ""   # 容器 --shm-size（空=节点 conn 默认→agent 默认 8g）
 
 
 @router.get("")
@@ -134,6 +135,10 @@ async def launch_service(node_id: str, req: StartServiceReq, r=Depends(deps.get)
                                            node=node_id)
                     return
             addr = await _agent_addr(node_id, r)
+            # 节点级 Agent 参数注入（如 shm_size）
+            conn_cfg = await r.hgetall(f"hs:conn:{node_id}")
+            if conn_cfg.get("agent_shm_size") and not req.shm_size:
+                req.shm_size = conn_cfg["agent_shm_size"]
             # 镜像预检（启动是低频操作，一次 has 调用代价可忽略）：
             # 缺镜像 → 先他机内网拷贝，再镜像库——受理制下 agent 的错误进事件流不进 HTTP 响应，
             # 靠 502 回包分支永远等不到，必须前置

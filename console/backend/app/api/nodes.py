@@ -59,6 +59,7 @@ async def list_nodes(r=Depends(deps.get)) -> dict:
             "ssh_port": int(conn.get("port", "22")),
             "ssh_user": conn.get("username", ""),
             "models_mount": conn.get("models_mount", ""),
+            "agent_shm_size": conn.get("agent_shm_size", ""),
             "arch": h.get("arch", ""),
             "gpu_count": int(h.get("gpu_count") or 0),
             "gpu_name": h.get("gpu_name", ""),
@@ -82,6 +83,7 @@ async def list_nodes(r=Depends(deps.get)) -> dict:
             "ssh_port": int(conn.get("port", "22")),
             "ssh_user": conn.get("username", ""),
             "models_mount": conn.get("models_mount", ""),
+            "agent_shm_size": conn.get("agent_shm_size", ""),
             "arch": "",
             "status": "pending",
             "last_seen": 0,
@@ -97,6 +99,7 @@ class ConnUpdateReq(BaseModel):
     password: str | None = None      # 留空 = 不换凭证
     private_key: str | None = None
     models_mount: str | None = None  # 模型根挂载（如 /home/models:/models:ro）；None=不动，空串=清除回推导默认
+    agent_shm_size: str | None = None  # Agent 起服务容器的 --shm-size（如 8g/16g）；None=不动
 
 
 @router.put("/{node_id}/conn", dependencies=[Depends(require_role("operator")), Depends(require_active_base)])
@@ -106,6 +109,11 @@ async def update_conn(node_id: str, req: ConnUpdateReq, r=Depends(deps.get)) -> 
     if not exists:
         raise HTTPException(404, "节点未登记")
     mapping = {"host": req.hostname, "port": str(req.ssh_port), "username": req.username}
+    if req.agent_shm_size is not None:
+        shm = req.agent_shm_size.strip()
+        if shm and not __import__("re").fullmatch(r"\d+[mgMG]", shm):
+            raise HTTPException(400, "shm-size 格式须为 数字+m/g（如 8g、2048m）")
+        mapping["agent_shm_size"] = shm
     if req.models_mount is not None:
         mm = req.models_mount.strip()
         if mm and not mm.startswith("/"):

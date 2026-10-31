@@ -123,5 +123,8 @@ export const api = {
   opsConfigPut: (payload: object) => axios.put('/api/ops/config', payload).then(r => r.data),
   // 全局模型仓库（NFS/Samba）
   modelRepoGet: () => axios.get('/api/settings/model-repo').then(r => r.data),
-  modelRepoPut: (payload: object) => axios.put('/api/settings/model-repo', payload).then(r => r.data)
+  modelRepoPut: (payload: object) => axios.put('/api/settings/model-repo', payload).then(r => r.data),
+  // 平台高级参数（router 调度）
+  routerCfgGet: () => axios.get('/api/settings/router-cfg').then(r => r.data),
+  routerCfgPut: (payload: object) => axios.put('/api/settings/router-cfg', payload).then(r => r.data)
 }
