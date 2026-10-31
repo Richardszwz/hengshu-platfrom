@@ -91,7 +91,9 @@ def _sample_nvm(nvm) -> dict:
     if mem_unsupported and not mem_total_max:
         vram_pct = _host_ram_used_pct()
     else:
-        vram_pct = round(vram_sum / mem_total_max * 100, 1) if mem_total_max else 0.0
+        # 多卡：合计已用 / 合计总量（此前分母用单卡 mem_total_max，8 卡能算出 721%——X2 实录）
+        mem_total_all = mem_total_max * max(count, 1)
+        vram_pct = round(vram_sum / mem_total_all * 100, 1) if mem_total_all else 0.0
     n = max(count, 1)
     # GPU 名称（多机 TP 并行编排要按卡数/型号做同构校验）
     gpu_name = ""

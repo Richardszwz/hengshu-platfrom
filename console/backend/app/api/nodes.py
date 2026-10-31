@@ -102,6 +102,15 @@ class ConnUpdateReq(BaseModel):
     agent_shm_size: str | None = None  # Agent 起服务容器的 --shm-size（如 8g/16g）；None=不动
 
 
+@router.delete("/{node_id}/fp", dependencies=[Depends(require_role("operator")), Depends(require_active_base)])
+async def reset_fingerprint(node_id: str, r=Depends(deps.get)) -> dict:
+    """重置主机指纹（重装系统/换网卡等正当维护后指纹变更时）：清除已存指纹，下次连接重新 TOFU。
+    全审计：事件流留 WARN 记录操作者意图。"""
+    existed = await r.delete(f"hs:fp:{node_id}")
+    await _evt(r, "WARN", f"node ▸ {node_id} 主机指纹已重置（重装系统等正当维护），下次连接将重新记录")
+    return {"reset": node_id, "had_fingerprint": bool(existed)}
+
+
 @router.put("/{node_id}/conn", dependencies=[Depends(require_role("operator")), Depends(require_active_base)])
 async def update_conn(node_id: str, req: ConnUpdateReq, r=Depends(deps.get)) -> dict:
     """更新已登记节点的 SSH 连接信息（IP/端口/用户）与凭证（可选）。"""

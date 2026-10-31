@@ -37,5 +37,25 @@ def test_start_without_sources_no_crash(monkeypatch):
     asyncio.run(gpu_sys.start())
 
 
+def test_multicard_vram_pct_uses_total(monkeypatch):
+    """多卡回归：8 卡各用 90% 时 vram 应 ≈90%，不是 721%（X2 实录 bug）。"""
+    import types
+    fake = types.SimpleNamespace()
+    N = 8
+    per_total = 16e9
+    fake.nvmlDeviceGetCount = lambda: N
+    fake.nvmlDeviceGetHandleByIndex = lambda i: i
+    fake.nvmlDeviceGetUtilizationRates = lambda h: types.SimpleNamespace(gpu=90)
+    fake.nvmlDeviceGetMemoryInfo = lambda h: types.SimpleNamespace(total=per_total,
+                                                                   used=per_total * 0.9)
+    fake.nvmlDeviceGetTemperature = lambda h, x: 50
+    fake.nvmlDeviceGetPowerUsage = lambda h: 100000
+    fake.nvmlDeviceGetName = lambda h: "RTX 5080"
+    m = gpu_sys._sample_nvm(fake)
+    assert m["gpu_count"] == N
+    assert 89.0 <= m["vram"] <= 91.0      # 合计/合计 ≈ 90%
+    assert m["vram_total_gb"] == 16.0     # 单卡总量（供预检按卡数乘）
+
+
 async def _noop():
     return None

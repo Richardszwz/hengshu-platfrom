@@ -343,6 +343,8 @@
       </div>
       <div class="launch-foot">
         <button class="mini-btn" @click="connOpen = false">取消</button>
+        <button class="mini-btn" style="color:var(--amber)" title="重装系统/换网卡后指纹变更时重置，下次连接重新记录"
+                @click="resetFp">重置指纹</button>
         <button class="mini-btn go" :disabled="connBusy" @click="submitConn">{{ connBusy ? '保存中…' : '保存' }}</button>
       </div>
     </div>
