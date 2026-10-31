@@ -23,7 +23,8 @@ def diagnose(lines: list[str]) -> str:
     full = "\n".join(lines)
     if "nccl error" in full.lower() or "nccl" in full.lower():
         p2p_dead = "isAllDirectP2p 0" in full or "isAllCudaP2p 0" in full
-        shm_dead = "ncclOsShmOpen" in full and "failed" in full.lower()
+        shm_dead = ("ncclOsShmOpen" in full or "shared memory segment" in full) \
+            and "failed" in full.lower()
         if p2p_dead and shm_dead:
             return ("诊断：NCCL 的 P2P 与 SHM 传输都不可用（消费卡无 NVLink + 容器 SHM 段异常）——"
                     "建议该服务环境变量加：NCCL_P2P_DISABLE=1、NCCL_SHM_DISABLE=1、NCCL_SOCKET_IFNAME=lo"
