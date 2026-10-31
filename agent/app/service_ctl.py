@@ -108,10 +108,13 @@ async def start_docker(req: StartRequest) -> str:
         parts = vol.split(":")
         if len(parts) in (2, 3) and parts[0].startswith("/") and parts[1].startswith("/"):
             vol_flags += ["-v", vol]
+    import os as _os
+    shm = _os.getenv("AGENT_SHM_SIZE", "8g")   # 多卡 TP/大模型 NCCL 共享内存需要大 /dev/shm（默认 64M 必崩）
     rc, out = await _run([
         "docker", "run", "-d", "--name", name,
         "--restart", "unless-stopped",
         "--gpus", "all",
+        "--shm-size", shm,
         "--entrypoint", "sh",   # 覆盖镜像 ENTRYPOINT（vllm-openai 等镜像自带 entrypoint 会把命令吞成参数）
         "-p", f"{req.port}:{req.port}",
         "-w", req.workdir,

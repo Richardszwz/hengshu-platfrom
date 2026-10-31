@@ -4,6 +4,7 @@ from __future__ import annotations
 import re
 
 CRASH_PATTERNS = [
+    ("Insufficient space in /dev/shm", "共享内存不足：多卡 TP/大模型需要大 /dev/shm——平台已默认 --shm-size 8g（AGENT_SHM_SIZE 可调）"),
     ("CUDA out of memory", "显存不足（OOM）：权重+KV 超出卡的容量——降 max-model-len / 换量化版 / 多卡 TP"),
     ("KV cache is needed", "KV cache 缺口：上下文长度超显存预算——降 --max-model-len"),
     ("no kernel image is available", "GPU 架构不被支持（sm 版本太新/太旧）——换适配的推理镜像"),
