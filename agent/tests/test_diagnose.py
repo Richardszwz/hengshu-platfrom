@@ -28,3 +28,17 @@ def test_fallback_pattern_alone_no_diag():
 
 def test_no_match():
     assert diagnose(["everything looks fine"]) == ""
+
+
+def test_nccl_p2p_and_shm_dead_suggestion():
+    lines = ["NCCL INFO Check P2P Type isAllDirectP2p 0 directMode 0 isAllCudaP2p 0",
+             "NCCL WARN Error while attaching to shared memory segment /dev/shm/nccl-x failed",
+             "RuntimeError: NCCL error: unhandled system error"]
+    out = diagnose(lines)
+    assert "NCCL_P2P_DISABLE" in out and "NCCL_SHM_DISABLE" in out
+
+
+def test_nccl_p2p_only_dead():
+    lines = ["isAllDirectP2p 0", "RuntimeError: NCCL error: unhandled system error"]
+    out = diagnose(lines)
+    assert "NCCL_P2P_DISABLE" in out and "SHM_DISABLE" not in out

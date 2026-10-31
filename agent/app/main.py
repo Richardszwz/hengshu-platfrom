@@ -164,7 +164,7 @@ async def _inst_status(name: str, iid: str) -> str:
         status = "stopped"
     prev = _INST_STATUS.get(iid)
     if status == "crashing" and prev != "crashing":
-        lines = await ctl.logs(name, 30)
+        lines = await ctl.logs(name, 200)   # NCCL P2P/SHM 信号在日志中段，窗口要大
         diag = _diagnose(lines)
         if diag:
             await _push_event("ERR", f"svc ▸ {name} 进入崩溃循环（重启 {restarts} 次）。{diag}")

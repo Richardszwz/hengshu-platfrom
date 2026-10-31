@@ -28,4 +28,19 @@ def diagnose(lines: list[str]) -> str:
             if m:
                 extra = f"（vllm 建议上限 {m.group(1)}）"
             return f"诊断：{diag}{extra}"
+    # NCCL 深挖：unhandled system error 时解析传输层信号给精确建议（检测+建议，不硬改 env）
+    full = "\n".join(lines)                 # P2P/SHM 信号在日志中段，深挖看全量
+    if "nccl error" in full.lower() or "nccl" in full.lower():
+        p2p_dead = "isAllDirectP2p 0" in full or "isAllCudaP2p 0" in full
+        shm_dead = "ncclOsShmOpen" in full and "failed" in full.lower()
+        if p2p_dead and shm_dead:
+            return ("诊断：NCCL 的 P2P 与 SHM 传输都不可用（消费卡无 NVLink + 容器 SHM 段异常）——"
+                    "建议该服务环境变量加：NCCL_P2P_DISABLE=1、NCCL_SHM_DISABLE=1、NCCL_SOCKET_IFNAME=lo"
+                    "（强制走 TCP 回环，性能略降但可跑；支持 P2P 的机型不要加）")
+        if shm_dead:
+            return ("诊断：NCCL 共享内存传输失败（容器 SHM 段 attach 异常）——"
+                    "建议环境变量加 NCCL_SHM_DISABLE=1 试 TCP 回环；或确认容器带 --ipc=host")
+        if p2p_dead:
+            return ("诊断：NCCL P2P 直传不可用（该机型无 NVLink/PCIe P2P 未开）——"
+                    "建议环境变量加 NCCL_P2P_DISABLE=1（走共享内存）")
     return ""
