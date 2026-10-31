@@ -10,6 +10,7 @@ CRASH_PATTERNS = [
     ("no kernel image is available", "GPU 架构不被支持（sm 版本太新/太旧）——换适配的推理镜像"),
     ("address already in use", "端口被占用——换端口或停掉占用进程"),
     ("No such file or directory", "模型路径不存在或挂载不对——检查卷挂载与模型目录名"),
+    ("NCCL error", "NCCL 通信失败——消费卡（无 NVLink）多卡 TP 常需 env 加 NCCL_P2P_DISABLE=1（走共享内存回落）；仍失败则 NCCL_DEBUG=INFO 拿详细原因"),
     ("NCCL", "NCCL 通信错误——多卡/多机场景查网卡与驱动"),
     ("engine core initialization failed", None),   # 兜底模式不直接出诊断，等更具体的命中
 ]
