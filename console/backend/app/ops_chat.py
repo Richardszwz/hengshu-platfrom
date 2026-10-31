@@ -21,6 +21,7 @@ from . import deps, ops_db, ops_engine, ops_forecast
 _INTENTS = [
     ("greeting", re.compile(r"^(你好|您好|hi|hello|在吗|在么|谢谢|测试|test)[!！。？?~]*$", re.IGNORECASE)),
     ("logs",     re.compile(r"日志|报错|错误信息|stack|traceback|昨晚|昨天.*(挂|崩|错误)|发生了什么")),
+    ("ttft",     re.compile(r"TTFT|首 ?token|首字|延迟|时延|变慢|变慢了|偏高|吞吐|TPS", re.IGNORECASE)),
     ("health",   re.compile(r"健康|状态|画像|ECC|磁盘|温度|显存|硬件|风险|预测|趋势")),
     ("suggest",  re.compile(r"怎么办|怎么修|怎么处理|建议|如何|解决")),
     ("execute",  re.compile(r"重启|清理|执行|修复")),
@@ -139,6 +140,16 @@ async def answer(question: str, operator: str = "admin") -> dict:
         evidence += _evidence_rules(node_id)
         if not evidence:
             evidence += _evidence_logs(node_id, hours=24)
+    elif intent == "ttft":
+        # TTFT/时延类：规则诊断 + 当前实例 TTFT/排队/KV 实况指标
+        evidence += _evidence_rules(node_id)
+        nodes = [node_id] if node_id else _all_nodes()
+        for nid in nodes:
+            for metric in ("m_ttft", "m_ttft_win", "m_queue", "m_kv", "m_tps"):
+                v = ops_db.latest_health(nid).get(metric)
+                if v is not None:
+                    evidence.append({"type": "metric", "ref": f"metric:{nid}:{metric}",
+                                     "text": f"[{nid}] {metric} = {v}"})
     elif intent == "execute":
         evidence += _evidence_rules(node_id)
     else:  # health（默认）

@@ -154,7 +154,8 @@ async def summary(r=Depends(deps.get)) -> dict:
         "sessions": len(sess_keys),
         "gpu_util_weighted": wavg("m_gpu_util"),
         "vram_weighted": wavg("m_vram"),
-        "ttft_avg": wavg("m_ttft"),
+        # TTFT 用窗口均值（近窗口实测）；窗口无流量时回退累计值但标注，防启动期污染吓到人
+        "ttft_avg": wavg("m_ttft_win") or wavg("m_ttft"),
         "tokens_per_s_total": round(sum(float(h.get("m_tps", 0)) for h in running), 1),
         "sess_by_model": await _sess_by_model(r),
         "tenant_usage": await _tenant_usage(r),
@@ -184,7 +185,7 @@ async def series(r=Depends(deps.get), points: int = _SERIES_CAP) -> dict:
     # --- 集群 TTFT / TPS / 节点 util 快照 ---
     inst_keys = await r.keys(f"{INST_PREFIX}*")
     insts = [h for h in await _hgetall_many(r, inst_keys) if h.get("status") == "running"]
-    ttft = round(sum(float(h.get("m_ttft", 0)) for h in insts)
+    ttft = round(sum(float(h.get("m_ttft_win", 0) or h.get("m_ttft", 0)) for h in insts)
                  / len(insts), 1) if insts else 0.0
     tps = round(sum(float(h.get("m_tps", 0)) for h in insts), 1)
 

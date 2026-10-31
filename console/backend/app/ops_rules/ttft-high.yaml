@@ -1,0 +1,19 @@
+id: ttft-high
+name: TTFT 偏高（首 token 时延）
+severity: medium
+match:
+  metric: m_ttft_win
+  op: gt
+  threshold: 2000
+  sustained_s: 120
+diagnosis: >
+  窗口实测 TTFT 持续超 2s。排查顺序：
+  ①排队（m_queue 高→调度/扩容）；②KV cache 将满（m_kv>90%→prefill 被阻塞）；
+  ③长上下文请求集中（prefill 计算量大）；④多卡 TP 走慢速传输（消费卡 NCCL 回环）；
+  ⑤prefix cache 未命中（重复系统提示词没复用）。
+  注意：刚启动的实例累计均值含冷启动污染，看窗口值才准。
+suggest_commands:
+  - "看驾驶舱水位与排队：hs:inst 的 m_queue / m_kv"
+  - "长上下文规则流量看 HSE 回放（路由到长上下文模型是否合理）"
+  - "消费卡多卡 TP：NCCL 传输走 TCP 回环会让 prefill TTFT 抬升——属预期"
+auto_fix: null
