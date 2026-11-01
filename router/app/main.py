@@ -543,7 +543,11 @@ async def image_file(img_id: str) -> Response:
     p = _pl.Path(os.getenv("IMG_CACHE_DIR") or os.path.join(settings.data_dir, "imgcache")) / f"{img_id}.png"
     if not p.exists() or time.time() - p.stat().st_mtime > 3600:
         raise HTTPException(404, "图片已过期（暂存 1 小时）")
-    return Response(content=p.read_bytes(), media_type="image/png")
+    # CORS 放开：外部聊天前端（WorkBuddy 等）的 webview 若用 fetch/canvas 加载内联图，
+    # 无 Access-Control-Allow-Origin 会被浏览器拦截导致图片不渲染（仅显示 alt 文本）
+    return Response(content=p.read_bytes(), media_type="image/png",
+                    headers={"Access-Control-Allow-Origin": "*",
+                             "Cache-Control": "public, max-age=3600"})
 
 
 async def _bridge_stream(inst, model: str, prompt: str, base_url: str, sid: str):
