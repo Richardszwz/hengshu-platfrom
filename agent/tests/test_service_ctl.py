@@ -99,3 +99,28 @@ def test_ctl_dispatches_by_backend(monkeypatch, captured):
 def asyncio_run(coro):
     import asyncio
     return asyncio.run(coro)
+
+
+def test_discover_service_containers(captured, monkeypatch):
+    """野容器发现：解析 docker ps + inspect 输出 → spec（name/image/cmd/port）。"""
+    import asyncio
+    from app.service_ctl import discover_service_containers
+    monkeypatch.setattr(service_ctl, "_backend", lambda: "docker")
+
+    def fake_run_factory(cmd, timeout=30.0):
+        joined = " ".join(cmd)
+        if "docker ps" in joined:
+            return 0, "hs-svc-Qwen3-8B\nhs-svc-broken\n"
+        if "hs-svc-Qwen3-8B" in joined:
+            return 0, ('vllm/vllm-openai:latest||["sh","-c","vllm serve /models/Qwen3-8B '
+                       '--port 8100"]||{"8100/tcp":[{"HostIp":"0.0.0.0","HostPort":"8100"}]}')
+        return 1, "inspect failed"          # broken 容器 inspect 失败被跳过
+    async def _run(cmd, timeout=30.0):
+        return fake_run_factory(cmd, timeout)
+    monkeypatch.setattr(service_ctl, "_run", _run)
+
+    found = asyncio.run(discover_service_containers())
+    assert len(found) == 1
+    f = found[0]
+    assert f["name"] == "Qwen3-8B" and f["port"] == 8100
+    assert "vllm serve" in f["start_cmd"] and f["image"] == "vllm/vllm-openai:latest"

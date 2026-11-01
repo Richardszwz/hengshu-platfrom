@@ -552,6 +552,32 @@ async def heartbeat_loop() -> None:
                 if fresh:
                     _NICS_CACHE[:] = fresh
                 await _collect_health()
+            if tick % 20 == 1:
+                # 野容器自动纳管：hs-svc-* 容器在跑但 INSTANCES 没有（登记被清/外部起的）
+                # → 从容器配置恢复 spec 重新登记，实例指标（TTFT 等）恢复上送
+                try:
+                    known = {i["model"] for i in INSTANCES}
+                    for oc in await service_ctl.discover_service_containers():
+                        if oc["name"] in known:
+                            continue
+                        _cmd = oc["start_cmd"].lower()
+                        _fw = ("vllm" if "vllm" in _cmd
+                               else "diffusers" if "hs-extra/server.py" in _cmd
+                               else "custom")
+                        _kind = "image" if _fw == "diffusers" else "chat"
+                        INSTANCES.append({
+                            "model": oc["name"], "framework": _fw,
+                            "port": oc["port"], "image": oc["image"],
+                            "start_cmd": oc["start_cmd"], "workdir": "/workspace",
+                            "env": {}, "tier": "", "kind": _kind,
+                            "health_path": "", "desired": "running"})
+                        _save_services()
+                        await _push_event(
+                            "WARN",
+                            f"svc ▸ {oc['name']} 容器在运行但平台未登记——已自动纳管"
+                            f"（spec 从容器配置恢复，端口 {oc['port']}）")
+                except Exception as e:
+                    log.debug("orphan discover failed: %s", e)
             tick += 1
             # 删除墓碑：控制台删节点时下发，Agent 见到即自杀（容器删自身防 restart 拉起）
             if await r.get(tomb_key):

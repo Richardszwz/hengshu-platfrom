@@ -195,6 +195,54 @@ class ServiceCtl:
         return await logs_process(name, tail)
 
 
+async def discover_service_containers() -> list[dict]:
+    """扫描运行中的 hs-svc-* 容器 → [{name, image, start_cmd, port}]。
+    野容器自动纳管用：容器在跑但 agent INSTANCES 里没有（如登记被清/agent 换过），
+    从容器配置恢复 spec 重新登记。非 docker 后端 → []。"""
+    if _backend() != "docker":
+        return []
+    rc, out = await _run(["docker", "ps", "--filter", "name=^/hs-svc-",
+                          "--format", "{{.Names}}"], timeout=20.0)
+    if rc != 0 or not out.strip():
+        return []
+    found: list[dict] = []
+    for cname in out.split():
+        svc = cname.removeprefix("hs-svc-")
+        if not svc:
+            continue
+        rc2, meta = await _run(
+            ["docker", "inspect", "-f",
+             "{{.Config.Image}}||{{json .Config.Cmd}}||{{json .HostConfig.PortBindings}}",
+             cname], timeout=15.0)
+        if rc2 != 0:
+            continue
+        parts = meta.strip().split("||")
+        if len(parts) != 3:
+            continue
+        image, cmd_json, pb_json = parts
+        start_cmd = ""
+        try:
+            import json as _json
+            cmd = _json.loads(cmd_json) or []
+            # docker run 形态：["sh","-c","<start_cmd>"]（start_docker 的 entrypoint 包裹）
+            start_cmd = cmd[-1] if cmd else ""
+        except Exception:
+            pass
+        port = 0
+        try:
+            import json as _json
+            pb = _json.loads(pb_json) or {}
+            for cport in pb:                       # "8100/tcp" → 8100
+                port = int(cport.split("/")[0])
+                break
+        except Exception:
+            pass
+        if start_cmd and port:
+            found.append({"name": svc, "image": image,
+                          "start_cmd": start_cmd, "port": port})
+    return found
+
+
 async def is_running(name: str) -> bool:
     """实例真实运行状态（docker inspect / 进程表）。"""
     if _backend() == "docker":
