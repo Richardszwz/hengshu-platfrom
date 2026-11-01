@@ -14,6 +14,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 import time
 import uuid
 
@@ -401,6 +402,38 @@ def _msg_text(content) -> str:
     return ""
 
 
+# 短确认/延续类消息：本身无路由信号，单看它会丢上下文路由（「要的」实录）
+_ACK_RE = re.compile(
+    r"^(要[的呀啊]?|好[的吧呀嘞啊]?|可以|行|嗯+[啊呜]?|哦+|对[的啊]?|是的|继续|接着|"
+    r"再来|ok(ay)?|yes|yep|sure|go|改(一下)?|试试|明白|收到|来吧|用|就这样)[。！!.,，\s~…]*$",
+    re.IGNORECASE)
+
+
+def _is_short_ack(text: str) -> bool:
+    t = text.strip()
+    return len(t) <= 12 and bool(_ACK_RE.match(t))
+
+
+def _route_prompt(messages: list[dict]) -> tuple[str, bool]:
+    """路由判断用 prompt：最后一条 user 消息；若是短确认类（无信号），
+    回看历史找最近的实质性 user 提问继承（多轮对话路由连续性）。"""
+    last_idx = -1
+    prompt = ""
+    for i in range(len(messages) - 1, -1, -1):
+        if messages[i].get("role") == "user":
+            last_idx = i
+            prompt = _msg_text(messages[i].get("content"))
+            break
+    if prompt and not _is_short_ack(prompt):
+        return prompt, False
+    for j in range(last_idx - 1, -1, -1):
+        if messages[j].get("role") == "user":
+            prev = _msg_text(messages[j].get("content"))
+            if prev.strip() and not _is_short_ack(prev):
+                return prev, True
+    return prompt, False
+
+
 async def hse_decide(messages: list[dict]) -> tuple[str | None, str | None]:
     """调 HSE 引擎取路由决策；引擎未配置/失联/未命中 → (None, None)（降级默认池）。
 
@@ -408,11 +441,14 @@ async def hse_decide(messages: list[dict]) -> tuple[str | None, str | None]:
     """
     if not settings.hse_url:
         return None, None
-    last_user = next((m for m in reversed(messages) if m.get("role") == "user"), None)
-    prompt = _msg_text(last_user.get("content")) if last_user else ""
+    prompt, inherited = _route_prompt(messages)
+    if inherited:
+        log.info("route inherit: 末条 user 消息为短确认类（无路由信号），"
+                 "路由判断改用历史中最近的实质提问：%r", prompt[:60])
     all_text = "\n".join(_msg_text(m.get("content")) for m in messages)
     body = {"prompt": prompt, "all_text": all_text,
-            "ctx_tokens": max(1, len(all_text) // 4), "hints": {}}
+            "ctx_tokens": max(1, len(all_text) // 4),
+            "hints": {"inherited": inherited}}
     try:
         async with httpx.AsyncClient(timeout=settings.hse_timeout, trust_env=False) as c:
             d = (await c.post(f"{settings.hse_url}/v1/route-decision", json=body)).json()

@@ -135,3 +135,40 @@ def test_resolve_model_auto_with_rule():
         assert await main.resolve_model("auto", None) == "auto"
         assert await main.resolve_model("auto", "unknown") == "auto"
     asyncio.run(run())
+
+
+def test_route_prompt_short_ack_inherits():
+    """多轮路由连续性：「要的」等短确认消息继承历史中最近的实质提问。"""
+    import app.main as m
+    msgs = [
+        {"role": "user", "content": "帮我写个Jetson调用摄像头的代码"},
+        {"role": "assistant", "content": "好的，这是代码…需要我帮你添加特定功能吗？"},
+        {"role": "user", "content": "要的"},
+    ]
+    prompt, inherited = m._route_prompt(msgs)
+    assert inherited is True
+    assert "Jetson" in prompt                       # 继承到上一轮的实质提问
+
+
+def test_route_prompt_normal_message_no_inherit():
+    """实质提问直接用自身，不触发继承。"""
+    import app.main as m
+    msgs = [{"role": "user", "content": "写个排序算法"},
+            {"role": "user", "content": "再讲讲原理"}]
+    prompt, inherited = m._route_prompt(msgs)
+    assert inherited is False and prompt == "再讲讲原理"
+
+
+def test_route_prompt_ack_without_history():
+    """首轮就是「要的」（无历史可继承）→ 原样返回，不炸。"""
+    import app.main as m
+    prompt, inherited = m._route_prompt([{"role": "user", "content": "要的"}])
+    assert inherited is False and prompt == "要的"
+
+
+def test_short_ack_patterns():
+    import app.main as m
+    for t in ("要的", "好", "好的。", "嗯", "继续", "ok", "yes", "改一下", "就这样"):
+        assert m._is_short_ack(t), t
+    for t in ("帮我写个代码", "要的就是这个效果，帮我扩展一下", "继续讲第三章的内容并举例"):
+        assert not m._is_short_ack(t), t
