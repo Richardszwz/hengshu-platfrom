@@ -111,6 +111,16 @@ async def launch_service(node_id: str, req: StartServiceReq, r=Depends(deps.get)
     from ..keys import EVENTS_KEY
 
     spec = req.model_dump()
+    # 镜像名归一：启动命令写 latest-arm64 等架构后缀时，镜像库有对应条目则归一为库实际 tag
+    # （库 tag 是 latest，agent load 后也只有 latest——不归一 agent 起容器找不到 latest-arm64）
+    try:
+        from .. import image_registry as _ireg
+        _ent = _ireg.find_tar(req.image)
+        if _ent and _ent.tag != req.image:
+            spec["image"] = _ent.tag
+            req.image = _ent.tag
+    except Exception:
+        pass
     scalar = {k: str(v) for k, v in spec.items() if k not in ("env", "volumes")}
     scalar["env_json"] = _json.dumps(req.env)
     scalar["volumes_json"] = _json.dumps(req.volumes)
@@ -155,8 +165,12 @@ async def launch_service(node_id: str, req: StartServiceReq, r=Depends(deps.get)
                 from .. import image_registry
                 try:
                     await image_registry.push_image(r, node_id, req.image)
-                except Exception:
-                    pass
+                except Exception as e3:
+                    # 镜像库也失败必须留痕（此前静默 pass，S1 启动时镜像库目录未配好
+                    # 无声失败 → agent 转在线拉取，用户完全看不到镜像库这条链）
+                    await model_dist._emit(r, "WARN",
+                                           f"svc ▸ {node_id} 镜像库分发失败（agent 将尝试在线拉取）: {e3}",
+                                           node=node_id)
             async with httpx.AsyncClient(timeout=120.0, trust_env=False) as c:
                 resp = await c.post(f"{addr}/services/start", json=req.model_dump())
                 if resp.status_code != 200:

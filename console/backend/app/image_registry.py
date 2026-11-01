@@ -13,7 +13,12 @@ from pathlib import Path
 
 import httpx
 
-from .config import settings
+from .config import resolve_tar_dir, settings
+
+
+def _tar_dir() -> Path:
+    """tar 目录：显式配置优先，空则自动探测仓库根 dist/（与安装器同纪律）。"""
+    return Path(settings.install_tar_dir or resolve_tar_dir() or "")
 
 
 class ImageEntry:
@@ -34,7 +39,7 @@ _pushing: set[str] = set()
 def _scan() -> dict[str, ImageEntry]:
     """扫描 tar 目录解析镜像清单（tar manifest.json + config 的 architecture）。"""
     global _cache, _cache_at
-    d = Path(settings.install_tar_dir)
+    d = _tar_dir()
     if not d.exists():
         return {}
     # 目录内容变化才重扫（文件多时逐个开 tar 有成本）
@@ -50,7 +55,9 @@ def _scan() -> dict[str, ImageEntry]:
                 cfg = json.load(tf.extractfile(cfg_name))
                 arch = cfg.get("architecture", "")
                 for tag in mf[0].get("RepoTags", []):
-                    out[tag] = ImageEntry(tar_path, tag, arch)
+                    # key 带 arch：同 tag 双架构 tar 不互相覆盖（此前 aarch64 被 x86_64 顶掉，
+                    # S1 找 arm64 镜像拿到 x86 tar——架构过滤形同虚设）
+                    out[f"{tag}@{arch}"] = ImageEntry(tar_path, tag, arch)
         except Exception:  # noqa: S112  # 非镜像 tar，无关文件跳过
             continue
     _cache, _cache_at = out, time.time()
@@ -63,16 +70,28 @@ def list_images() -> list[dict]:
             for e in sorted(_scan().values(), key=lambda x: x.tag)]
 
 
+_ARCH_SUFFIX = ("-arm64", "-aarch64", "-amd64", "-x86_64")
+
+
 def find_tar(image: str, arch: str = "") -> ImageEntry | None:
-    """按镜像名找 tar；name 不带 tag 时模糊匹配 name:*。arch 优先匹配目标架构。"""
+    """按镜像名找 tar。支持 `:latest-arm64` 架构后缀 tag（剥掉后缀按 `:latest` 查 + arch 过滤）。
+    name 不带 tag 时模糊匹配 name:*。arch 优先匹配目标架构。"""
     lib = _scan()
-    if image in lib:
-        return lib[image]
-    cands = [e for tag, e in lib.items()
-             if tag.split(":")[0] == image or tag.split(":")[0].endswith("/" + image)]
+    # 剥离架构后缀 tag（hengshu/image-server:latest-arm64 → hengshu/image-server:latest）
+    bare = image
+    for suf in _ARCH_SUFFIX:
+        if bare.endswith(suf):
+            bare = bare[: -len(suf)]
+            break
+    # 精确 tag 匹配（e.tag 无 @arch 后缀）
+    cands = [e for e in lib.values() if e.tag == image or e.tag == bare]
     if not cands:
-        # tag 前缀匹配（hengshu/image-server:latest-arm64 vs image-server）
-        cands = [e for tag, e in lib.items() if image in tag]
+        cands = [e for e in lib.values()
+                 if e.tag.split(":")[0] == bare
+                 or e.tag.split(":")[0].endswith("/" + bare.split(":")[0])]
+    if not cands:
+        # tag 前缀匹配（image-server → hengshu/image-server:latest）
+        cands = [e for e in lib.values() if bare in e.tag]
     if arch:
         arch_cands = [e for e in cands if e.arch == arch]
         if arch_cands:
@@ -98,7 +117,7 @@ async def push_image(r, node_id: str, image: str) -> dict:
         entry = find_tar(image, arch)
         if not entry:
             raise RuntimeError(f"镜像库无 {image}（{arch or '任意架构'}）——"
-                               f"把对应 tar 放入 {settings.install_tar_dir}")
+                               f"把对应 tar 放入 {_tar_dir()}")
         addr = f"http://{conn['host']}:9100" if conn.get("host") else node.get("agent_addr", "")
         if not addr:
             raise RuntimeError(f"节点 {node_id} agent 地址未知")
