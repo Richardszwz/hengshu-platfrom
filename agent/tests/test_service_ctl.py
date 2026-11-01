@@ -104,6 +104,7 @@ def asyncio_run(coro):
 def test_discover_service_containers(captured, monkeypatch):
     """野容器发现：解析 docker ps + inspect 输出 → spec（name/image/cmd/port）。"""
     import asyncio
+
     from app.service_ctl import discover_service_containers
     monkeypatch.setattr(service_ctl, "_backend", lambda: "docker")
 
