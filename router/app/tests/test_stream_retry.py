@@ -200,3 +200,64 @@ def test_proxy_nonstream_closes_client(monkeypatch):
     out = asyncio.run(m._proxy(inst, {"model": "m"}, stream=False))
     assert out == '{"ok": 1}'
     assert closed == [1]
+
+
+def test_upstream_4xx_passthrough(monkeypatch):
+    """上游 4xx（上下文超长/参数错）= 客户端错误：不重试不 502，原样透传状态码+错误体。"""
+    import app.main as m
+    _setup(m, monkeypatch)
+
+    calls = []
+
+    def _mk_status_err(code: int, body: dict):
+        req = httpx.Request("POST", "http://n1:8100/v1/chat/completions")
+        resp = httpx.Response(code, json=body, request=req)
+        return httpx.HTTPStatusError("bad", request=req, response=resp)
+
+    err_body = {"error": {"message": "maximum context length is 32768 tokens",
+                          "type": "BadRequestError", "code": 400}}
+
+    async def fake_proxy(inst, payload, stream):
+        calls.append(inst.inst_id)
+        raise _mk_status_err(400, err_body)
+    monkeypatch.setattr(m, "_proxy", fake_proxy)
+
+    async def go():
+        return await m.chat(m.ChatReq(model="auto", messages=[{"role": "user", "content": "hi"}], stream=False),
+                            _fake_request(), x_session_id=None, x_type=None,
+                            ctx={"tid": "t1", "tenant": "t1", "checked": True,
+                                 "qps_limit": 0, "allowed_models": set()})
+    resp = asyncio.run(go())
+    assert resp.status_code == 400                    # 透传 400 而非 502
+    assert len(calls) == 1                            # 不重试
+    assert "maximum context length" in resp.body.decode()
+
+
+def test_upstream_5xx_still_retries(monkeypatch):
+    """上游 5xx 仍是实例故障 → 正常重试迁移（不受 4xx 透传影响）。"""
+    import app.main as m
+    _setup(m, monkeypatch)
+
+    calls = []
+
+    def _mk_500():
+        req = httpx.Request("POST", "http://n1:8100/v1/chat/completions")
+        resp = httpx.Response(500, text="boom", request=req)
+        return httpx.HTTPStatusError("srv", request=req, response=resp)
+
+    async def fake_proxy(inst, payload, stream):
+        calls.append(inst.inst_id)
+        if len(calls) == 1:
+            raise _mk_500()
+        return json.dumps({"choices": [{"message": {"content": "OK"}}],
+                           "usage": {"prompt_tokens": 1, "completion_tokens": 1}})
+    monkeypatch.setattr(m, "_proxy", fake_proxy)
+
+    async def go():
+        return await m.chat(m.ChatReq(model="auto", messages=[{"role": "user", "content": "hi"}], stream=False),
+                            _fake_request(), x_session_id=None, x_type=None,
+                            ctx={"tid": "t1", "tenant": "t1", "checked": True,
+                                 "qps_limit": 0, "allowed_models": set()})
+    resp = asyncio.run(go())
+    assert len(calls) == 2                            # 迁移发生
+    assert json.loads(resp.body)["choices"][0]["message"]["content"] == "OK"

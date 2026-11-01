@@ -729,6 +729,27 @@ async def chat(req: ChatReq, request: Request,
                 media_type="text/event-stream",
                 headers=degraded_hdr,
             )
+        except httpx.HTTPStatusError as e:
+            sc = e.response.status_code
+            if 400 <= sc < 500 and sc not in (408, 429):
+                # 上游 4xx=客户端错误（上下文超长/参数非法等）——不是实例故障：
+                # 不重试不 502，原样透传状态码+错误体，客户端能看到真因
+                # （此前 400 被当实例失败重试耗尽后 502「服务暂时不可用」，真因被埋）
+                if conc_held:
+                    await _conc_release(tid0)
+                try:
+                    ebody = e.response.json()
+                except Exception:
+                    ebody = {"error": {"message": e.response.text[:500]}}
+                log.warning("upstream 4xx passthrough %s: HTTP %d", inst.inst_id, sc)
+                return JSONResponse(ebody, status_code=sc)
+            last_err = f"{inst.inst_id}: {type(e).__name__} {e}"
+            log.warning("retry away from %s: %r (payload messages=%d, stream=%s)",
+                        inst.inst_id, e, len(payload.get("messages", [])), req.stream)
+            await _event("WARN", f"retry ▸ sess#{sid[:8]} away from {inst.inst_id} ({type(e).__name__} {e})")
+            hist = await sessions.history(sid)
+            payload["messages"] = hist + req.messages if hist else req.messages
+            continue
         except (httpx.HTTPError, json.JSONDecodeError, OSError) as e:  # OSError 覆盖 ConnectionResetError 等裸网络异常
             last_err = f"{inst.inst_id}: {type(e).__name__} {e}"
             log.warning("retry away from %s: %r (payload messages=%d, stream=%s)",
