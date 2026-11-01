@@ -170,7 +170,9 @@ def test_clean_prompt_strips_user_query_tag():
 def test_image_model_fallback_503_no_fake(monkeypatch):
     """图像模型目标+图像池空 → 503 不回退文本池（防文本模型伪造生图结果）。"""
     import asyncio
+
     import fakeredis.aioredis
+
     import app.main as m
     from app.registry import Registry
     from app.session import SessionStore
