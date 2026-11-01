@@ -168,7 +168,9 @@ def test_route_prompt_ack_without_history():
 
 def test_short_ack_patterns():
     import app.main as m
-    for t in ("要的", "好", "好的。", "嗯", "继续", "ok", "yes", "改一下", "就这样"):
+    for t in ("要的", "好", "好的。", "嗯", "继续", "ok", "yes", "改一下", "就这样",
+              "重新输出", "再来一遍", "重写", "重说", "复述", "换一个", "再试一次", "重新生成"):
         assert m._is_short_ack(t), t
-    for t in ("帮我写个代码", "要的就是这个效果，帮我扩展一下", "继续讲第三章的内容并举例"):
+    for t in ("帮我写个代码", "要的就是这个效果，帮我扩展一下", "继续讲第三章的内容并举例",
+              "重新设计一个架构", "重写一篇关于Jetson的教程"):
         assert not m._is_short_ack(t), t
