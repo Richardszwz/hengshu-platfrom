@@ -141,15 +141,15 @@ async def answer(question: str, operator: str = "admin") -> dict:
         if not evidence:
             evidence += _evidence_logs(node_id, hours=24)
     elif intent == "ttft":
-        # TTFT/时延类：规则诊断 + 当前实例 TTFT/排队/KV 实况指标
-        evidence += _evidence_rules(node_id)
+        # TTFT/时延类：实况指标在前（窗口值=当前真实水平），规则诊断在后
         nodes = [node_id] if node_id else _all_nodes()
         for nid in nodes:
-            for metric in ("m_ttft", "m_ttft_win", "m_queue", "m_kv", "m_tps"):
+            for metric in ("m_ttft_win", "m_queue", "m_kv", "m_tps"):
                 v = ops_db.latest_health(nid).get(metric)
                 if v is not None:
                     evidence.append({"type": "metric", "ref": f"metric:{nid}:{metric}",
                                      "text": f"[{nid}] {metric} = {v}"})
+        evidence += _evidence_rules(node_id)
     elif intent == "execute":
         evidence += _evidence_rules(node_id)
     else:  # health（默认）
@@ -186,6 +186,17 @@ async def _compose(question: str, intent: str, evidence: list[dict],
     if not evidence:
         return "【依据】未检索到相关数据（该节点可能刚上线或指定的时间窗内无事件）。\n" \
                "【建议操作】到「设备画像」确认节点在线；用更具体的关键词重试（如节点名/时间范围）。"
+    if intent == "ttft":
+        # 实况结论：窗口值 0+队列 0 → 当前不高（驾驶舱累计均值含启动期污染）
+        win = [e for e in evidence if e["ref"].endswith(":m_ttft_win")]
+        qs = [e for e in evidence if e["ref"].endswith(":m_queue")]
+        all_quiet = win and qs and all("= 0.0" in e["text"] for e in win + qs)
+        if all_quiet:
+            basis = "\n".join(f"- [{e['ref']}] {e['text']}" for e in evidence[:8])
+            return (f"【依据】当前窗口实测均正常：\n{basis}\n\n"
+                    "【建议操作】当前 TTFT 不高（窗口无流量）。若你看到的是驾驶舱的平均 TTFT，"
+                    "那是**累计均值含启动期冷启动污染**——现在显示口径已改为窗口优先。"
+                    "若真实流量下仍偏高，按排查序：排队→KV→长上下文→TP 慢传输（消费卡）→prefix cache 未命中。")
     basis = "\n".join(f"- [{e['ref']}] {e['text']}" for e in evidence[:8])
     tips = []
     for e in evidence:

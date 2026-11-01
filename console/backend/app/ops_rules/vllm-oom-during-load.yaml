@@ -3,6 +3,7 @@ name: 模型加载期显存不足
 severity: high
 match:
   event_type: exit_abnormal
+  max_age_s: 3600
   exit_code: [137, 139]
   log_contains: ["out of memory"]
 diagnosis: >

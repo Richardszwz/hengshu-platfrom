@@ -213,7 +213,8 @@ async def collect_loop(interval: float = 30.0) -> None:
                 _seen_events.clear()
             # S2 数据源：实例级 KV/队列/TTFT 落库（容量趋势预测用）
             async for ikey in r.scan_iter("hs:inst:*"):
-                nid = ikey.split(":")[1] if ikey.count(":") >= 2 else "_cluster"
+                # hs:inst:{node}:{port} → 节点名是第 3 段（此前取 [1]="inst" 全落伪节点——S2 起就没生效）
+                nid = ikey.split(":")[2] if ikey.count(":") >= 3 else "_cluster"
                 ih = await r.hgetall(ikey)
                 for mk in ("m_kv", "m_queue", "m_ttft_win"):
                     v = ih.get(mk)

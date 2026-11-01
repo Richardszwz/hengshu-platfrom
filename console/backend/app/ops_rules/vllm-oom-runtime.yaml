@@ -3,6 +3,7 @@ name: 运行期 OOM（KV 扩展失败）
 severity: high
 match:
   event_type: oom_killed
+  max_age_s: 3600
 diagnosis: >
   服务运行期被 OOM killer 终止——KV cache 扩张超出容器内存上限或宿主内存耗尽。
   与加载期 OOM 的区别：服务曾正常上线，运行中被杀。

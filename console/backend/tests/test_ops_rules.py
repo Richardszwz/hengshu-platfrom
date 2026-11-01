@@ -47,6 +47,12 @@ def test_rule_crash_loop():
     assert "crash-loop" in h and h["crash-loop"]["severity"] == "critical"
 
 
+def test_rule_crash_loop_stale_event_no_hit():
+    # 2 小时前的崩溃事件（max_age 3600）不再命中——修好的服务不被旧闻盖过
+    old = _ev("crash_loop", "重启 84 次", ts=NOW - 7200)
+    assert "crash-loop" not in _hit("N1", [old])
+
+
 def test_rule_heartbeat_loss():
     h = _hit("N1", [_ev("heartbeat_lost", "心跳超时 300s")])
     assert "heartbeat-loss" in h

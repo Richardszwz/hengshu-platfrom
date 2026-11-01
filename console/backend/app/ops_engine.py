@@ -45,9 +45,15 @@ def load_rules(force: bool = False) -> list[dict]:
     return _cache
 
 
-def _match_event(rule: dict, ev: dict) -> bool:
+def _match_event(rule: dict, ev: dict, now: float) -> bool:
     m = rule["match"]
     if m.get("event_type") and m["event_type"] != ev.get("type"):
+        return False
+    # 事件新鲜度门槛：max_age_s（秒）——太旧的事件不算当前命中
+    # （X2 实录：NCCL 崩溃循环修好后 24h 内残留 84 条 crash_loop 事件，
+    #  任何提问都被这条旧闻盖过）
+    max_age = m.get("max_age_s")
+    if max_age is not None and now - ev.get("ts", 0) > float(max_age):
         return False
     codes = m.get("exit_code")
     if codes is not None:
@@ -125,7 +131,7 @@ def evaluate(node_id: str, events: list[dict], now: float | None = None) -> list
         ok = False
         if m.get("event_type"):
             for ev in events:
-                if _match_event(rule, ev):
+                if _match_event(rule, ev, now):
                     ok = True
                     evidence = f"{ev.get('type')} @ {time.strftime('%H:%M:%S', time.localtime(ev.get('ts', now)))}: {str(ev.get('detail', ''))[:120]}"
                     break

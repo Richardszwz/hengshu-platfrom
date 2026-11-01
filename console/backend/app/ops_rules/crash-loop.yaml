@@ -3,6 +3,7 @@ name: 容器崩溃循环
 severity: critical
 match:
   event_type: crash_loop
+  max_age_s: 3600          # 只看近 1 小时（修好后残留的历史崩溃事件不再误命中）
 diagnosis: >
   服务容器连续重启——启动后很快崩溃。先抓崩溃日志定根因，不要盲目再启。
 suggest_commands:

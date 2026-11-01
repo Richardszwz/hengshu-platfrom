@@ -3,6 +3,7 @@ name: 节点心跳丢失 / Agent 断连
 severity: critical
 match:
   event_type: heartbeat_lost
+  max_age_s: 3600
 diagnosis: >
   节点心跳超时——两种根因：①节点整机离线（断电/网络断）②Agent 容器挂了或与 Redis 断连。
   前者联系机房现场，后者 SSH 上去重启 agent 容器即可恢复纳管。

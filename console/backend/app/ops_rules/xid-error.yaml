@@ -3,6 +3,7 @@ name: GPU Xid 错误
 severity: high
 match:
   event_type: xid
+  max_age_s: 3600
 diagnosis: "dmesg 捕获 NVRM Xid 错误：{xid_meaning}"
 suggest_commands:
   - "dmesg -T | grep -i xid | tail -20   # 看完整上下文与频率"

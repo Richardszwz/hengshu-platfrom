@@ -3,6 +3,7 @@ name: 服务启动失败（镜像缺失）
 severity: medium
 match:
   event_type: svc_start_failed
+  max_age_s: 3600
   log_contains: ["image", "not found"]
 diagnosis: >
   服务启动失败，镜像不存在且气隙环境无法拉取——需要 console 镜像库推送。
