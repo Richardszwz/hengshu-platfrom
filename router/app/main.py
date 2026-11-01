@@ -297,6 +297,18 @@ async def _has_image_route() -> bool:
     return await _engine_edition() in ("PRO", "ENT")
 
 
+async def _is_image_model(model: str) -> bool:
+    """目标模型是否为图像服务（查 console 的服务规格 hs:svcspec:*:{model} kind=image）。
+    图像池空时回退判定用——宁可 503 也不让文本模型伪造生图结果。"""
+    try:
+        async for k in redis().scan_iter(f"hs:svcspec:*:{model}"):
+            if await redis().hget(k, "kind") == "image":
+                return True
+    except Exception:
+        pass
+    return False
+
+
 def _prefix_hash(messages: list[dict]) -> str:
     """前缀指纹：首条消息前 64 字符 sha1——同前缀请求大概率共享 KV cache block。"""
     if not messages:
@@ -478,16 +490,22 @@ async def _bridge_fetch(inst, model: str, prompt: str) -> str:
     return data[0]["b64_json"]
 
 
-# 外部平台注入的上下文标记（WorkBuddy 实测：<system-reminder>/<craft_mode> 块混在 user 消息里）——
-# 生图 prompt 与回显文本必须剥掉，否则污染出图并破坏 markdown 图片语法
-_INJECT_BLOCK_RE = re.compile(
-    r"<(system-reminder|craft_mode)[^>]*>.*?</\1>", re.IGNORECASE | re.DOTALL)
-_INJECT_TAG_RE = re.compile(r"</?(system-reminder|craft_mode)[^>]*>", re.IGNORECASE)
+# 外部平台注入的上下文标记（WorkBuddy 实测已见三种）分两类处理：
+# ① 垃圾块（<system-reminder>/<craft_mode> 等）——内容全是注入物，整块剥
+# ② 包裹标签（<user-query>真实提示词</user-query> 等）——只剥标签，保留内容
+_JUNK_BLOCK_RE = re.compile(
+    r"<(system-reminder|craft_mode|system_context|instructions|context-reminder)(?:\s[^>]*)?>.*?</\1>",
+    re.IGNORECASE | re.DOTALL)
+_TAG_ONLY_RE = re.compile(r"</?[a-zA-Z][a-zA-Z0-9_-]*(?:\s[^>]*)?>", re.IGNORECASE)
 
 
 def _clean_prompt(text: str) -> str:
-    t = _INJECT_BLOCK_RE.sub(" ", text)
-    t = _INJECT_TAG_RE.sub(" ", t)
+    prev = None
+    t = text
+    while prev != t:                      # 嵌套垃圾块迭代剥
+        prev = t
+        t = _JUNK_BLOCK_RE.sub(" ", t)
+    t = _TAG_ONLY_RE.sub(" ", t)          # 其余标签只剥标记，内容留下
     return re.sub(r"\s+", " ", t).strip()
 
 
@@ -658,6 +676,11 @@ async def chat(req: ChatReq, request: Request,
                                                     str(request.base_url).rstrip("/"), sid)
         # HSE 指定的模型无在线实例 → 回退全池（引擎决策是建议不是命令）
         if not candidates and decided:
+            # 图像模型目标且图像池空 → 503 不回退：落到文本模型会伪造「已生成图片+直链」
+            # （17:24 实录：S1 重启窗口期桥接落空，Qwen3-8B 模仿历史桥接格式编造假直链）
+            if await _is_image_model(model):
+                raise HTTPException(503, f"图像服务 '{model}' 当前无在线实例（节点重启/服务启动中）"
+                                         f"——稍后重试；不回退文本模型（会伪造生图结果）")
             candidates = await registry.all_instances()
             # 决策≠落点必须在事件流留痕——否则运维看到「命中 27B」却不知道实际去了 8B
             await _event("WARN", f"route ▸ 引擎决策 '{decided}' 无在线实例，回退全池（{len(candidates)} 实例）；sess#{sid[:8]}")

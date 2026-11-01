@@ -154,3 +154,50 @@ def test_md_alt_sanitizes_brackets():
     import app.main as m
     assert "[" not in m._md_alt("a[b](c)")
     assert "(" not in m._md_alt("a[b](c)")
+
+
+def test_clean_prompt_strips_user_query_tag():
+    """第三种注入标签 <user-query>（17:24 实录）也被剥；嵌套块迭代剥净。"""
+    import app.main as m
+    assert m._clean_prompt("<user-query>帮我生成一张图片：橘猫</user-query>") == "帮我生成一张图片：橘猫"
+    # 非垃圾标签只剥标记、内容保留
+    assert m._clean_prompt("<a><b>x</b>画个猫</a>") == "x 画个猫"
+    # 垃圾块整块剥
+    assert m._clean_prompt("<system-reminder>垃圾</system-reminder>画猫") == "画猫"
+    assert m._clean_prompt("画一只猫") == "画一只猫"
+
+
+def test_image_model_fallback_503_no_fake(monkeypatch):
+    """图像模型目标+图像池空 → 503 不回退文本池（防文本模型伪造生图结果）。"""
+    import asyncio
+    import fakeredis.aioredis
+    import app.main as m
+    from app.registry import Registry
+    from app.session import SessionStore
+    r = fakeredis.aioredis.FakeRedis(decode_responses=True)
+
+    async def seed():
+        await r.hset("hs:inst:N1:8100", mapping={
+            "model": "Qwen3-8B", "framework": "vllm", "url": "http://n1:8100",
+            "status": "running", "kind": "chat", "m_queue": "0"})
+        await r.sadd("hs:model:Qwen3-8B", "N1:8100")
+        await r.hset("hs:svcspec:S1:Qwen-Image-2.1", mapping={"kind": "image"})
+    asyncio.run(seed())
+    m._redis = r
+    m.registry = Registry(r)
+    m.sessions = SessionStore(r)
+    m._caps_cache = (0.0, {"image_route"})
+
+    async def hse_decide_image(messages):
+        return "Qwen-Image-2.1", None
+    monkeypatch.setattr(m, "hse_decide", hse_decide_image)
+
+    import pytest
+    with pytest.raises(m.HTTPException) as ei:
+        asyncio.run(m.chat(m.ChatReq(model="auto",
+                                     messages=[{"role": "user", "content": "生成一张图片：猫"}]),
+                           type("R", (), {"base_url": "http://t/"})(),
+                           x_session_id=None, x_type=None,
+                           ctx={"tid": "", "tenant": "admin", "checked": True, "qps_limit": 0}))
+    assert ei.value.status_code == 503
+    assert "伪造" in str(ei.value.detail)

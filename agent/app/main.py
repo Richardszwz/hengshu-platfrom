@@ -547,7 +547,9 @@ async def heartbeat_loop() -> None:
     while True:
         try:
             # 网卡采集每 ~60s 一次（一次性 host 网络容器，频繁起太重）
-            if tick % 20 == 0:
+            # tick=0（agent 刚重启的首轮）跳过：首轮必须先注册 node+inst——
+            # 否则重启窗口期实例从路由池消失（S1 实录：重启后 ~40s 空窗，生图请求落空）
+            if tick > 0 and tick % 20 == 0:
                 fresh = await netinfo.collect_host_nics()
                 if fresh:
                     _NICS_CACHE[:] = fresh
