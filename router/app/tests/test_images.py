@@ -137,3 +137,20 @@ def test_images_403_on_std_license(monkeypatch):
         asyncio.run(go())
     assert ei.value.status_code == 403
     assert "PRO/ENT" in ei.value.detail
+
+
+def test_clean_prompt_strips_injected_tags():
+    """WorkBuddy 注入的 <system-reminder>/<craft_mode> 块被剥掉，真实提示词保留。"""
+    import app.main as m
+    dirty = ('<system-reminder data-role="user-context">You are in craft_mode. '
+             'blah blah</system-reminder>帮我生成一张图片：橘猫<craft_mode>x</craft_mode>')
+    assert m._clean_prompt(dirty) == "帮我生成一张图片：橘猫"
+    # 普通文本不动
+    assert m._clean_prompt("画一只猫（橘色）") == "画一只猫（橘色）"
+
+
+def test_md_alt_sanitizes_brackets():
+    """alt 文本的方括号/括号被替换（markdown 图片语法保护）。"""
+    import app.main as m
+    assert "[" not in m._md_alt("a[b](c)")
+    assert "(" not in m._md_alt("a[b](c)")

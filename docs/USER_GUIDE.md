@@ -429,6 +429,7 @@ curl http://<平台IP>:9000/v1/chat/completions \
 ```
 
 - 图像路由为 **PRO/ENT 能力**：STD 档位下上述两端点均返回 403（明确提示升级，不静默降级）
+- **注入标记自动清洗**：外部平台（如 WorkBuddy）会在 user 消息里注入 `<system-reminder>`/`<craft_mode>` 等上下文标记——桥接提取生图提示词时自动剥除，不污染出图、不破坏回复的 markdown 图片语法
 - 租户白名单对图像模型同样生效（ENT）
 - **流式前端兼容**：`stream: true` 时返回标准 SSE；出图等待期（1024×1024 约 1~2 分钟）每 15 秒发 keepalive 心跳保活——流式聊天前端（如 workbuddy）不会因空闲超时中断；完成后单 chunk 发全量内联图 + `stop` + `[DONE]`
 

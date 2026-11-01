@@ -478,6 +478,25 @@ async def _bridge_fetch(inst, model: str, prompt: str) -> str:
     return data[0]["b64_json"]
 
 
+# 外部平台注入的上下文标记（WorkBuddy 实测：<system-reminder>/<craft_mode> 块混在 user 消息里）——
+# 生图 prompt 与回显文本必须剥掉，否则污染出图并破坏 markdown 图片语法
+_INJECT_BLOCK_RE = re.compile(
+    r"<(system-reminder|craft_mode)[^>]*>.*?</\1>", re.IGNORECASE | re.DOTALL)
+_INJECT_TAG_RE = re.compile(r"</?(system-reminder|craft_mode)[^>]*>", re.IGNORECASE)
+
+
+def _clean_prompt(text: str) -> str:
+    t = _INJECT_BLOCK_RE.sub(" ", text)
+    t = _INJECT_TAG_RE.sub(" ", t)
+    return re.sub(r"\s+", " ", t).strip()
+
+
+def _md_alt(text: str, limit: int = 60) -> str:
+    """markdown 图片 alt 文本净化：方括号/括号会截断图片语法（WorkBuddy 渲染失败实录）。"""
+    t = re.sub(r"[\[\]()]", " ", text)
+    return re.sub(r"\s+", " ", t).strip()[:limit]
+
+
 async def _bridge_content(model: str, prompt: str, b64: str, base_url: str) -> str:
     """图片暂存本地文件（1h 惰性过期），content 用 URL markdown——data-URI 是 MB 级文本，
     聊天前端（Hermes/workbuddy）不渲染且直接铺成乱码；redis 存 MB 级字符串会撞
@@ -489,9 +508,10 @@ async def _bridge_content(model: str, prompt: str, b64: str, base_url: str) -> s
     d = _pl.Path(os.getenv("IMG_CACHE_DIR") or os.path.join(settings.data_dir, "imgcache"))
     d.mkdir(parents=True, exist_ok=True)
     (d / f"{img_id}.png").write_bytes(_b64.b64decode(b64))
+    clean = _clean_prompt(prompt)
     # 文字行保底：前端不渲染 markdown 图时至少可见生成事实与直链（workbuddy 实测会吞图）
-    return (f"已生成图片（{prompt[:40]}）：\n\n"
-            f"![{prompt[:60]}]({base_url}/v1/images/files/{img_id}.png)\n\n"
+    return (f"已生成图片（{clean[:40]}）：\n\n"
+            f"![{_md_alt(clean)}]({base_url}/v1/images/files/{img_id}.png)\n\n"
             f"直链：{base_url}/v1/images/files/{img_id}.png")
 
 
@@ -553,7 +573,7 @@ async def _chat_image_bridge(req: ChatReq, model: str, img_pool: list, ctx: dict
     stream=true 时返回 SSE（含出图等待期心跳）。
     """
     last_user = next((m for m in reversed(req.messages) if m.get("role") == "user"), None)
-    prompt = _msg_text(last_user.get("content")) if last_user else ""
+    prompt = _clean_prompt(_msg_text(last_user.get("content")) if last_user else "")
     if not prompt.strip():
         raise HTTPException(400, "图像生成桥接需要非空 user 提示词")
     inst = pick(img_pool, None)
