@@ -38,9 +38,24 @@ def test_scan(tmp_path):
     _use_tmp(tmp_path)
     lib = image_registry._scan()
     tags = sorted(lib)
-    assert tags == ["hengshu/hse:latest", "hengshu/hse:latest-arm64"], tags
-    assert lib["hengshu/hse:latest"].arch == "amd64"
-    assert lib["hengshu/hse:latest-arm64"].arch == "arm64"
+    assert tags == ["hengshu/hse:latest-arm64@arm64", "hengshu/hse:latest@amd64"], tags
+    assert lib["hengshu/hse:latest@amd64"].arch == "amd64"
+    assert lib["hengshu/hse:latest-arm64@arm64"].arch == "arm64"
+
+
+def test_scan_same_tag_dual_arch_no_overwrite(tmp_path):
+    """同 tag 双架构 tar 不互覆（S1 实录 bug：aarch64 被 x86_64 顶掉）。"""
+    d = tmp_path / "dist2"
+    d.mkdir()
+    _fake_image_tar(d / "img-x86_64.tar", "hengshu/image-server:latest", "amd64")
+    _fake_image_tar(d / "img-aarch64.tar", "hengshu/image-server:latest", "arm64")
+    object.__setattr__(settings, "install_tar_dir", str(d))
+    image_registry._cache = {}
+    image_registry._cache_at = 0.0
+    e = image_registry.find_tar("hengshu/image-server:latest", arch="arm64")
+    assert e and e.arch == "arm64" and "aarch64" in e.tar_path.name
+    e2 = image_registry.find_tar("hengshu/image-server:latest-arm64", arch="arm64")
+    assert e2 and e2.arch == "arm64"
 
 
 def test_find_tar_exact_and_fuzzy(tmp_path):
