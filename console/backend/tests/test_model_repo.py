@@ -82,25 +82,25 @@ def test_mount_cmds():
     assert "guest" in guest
 
 
-def test_ensure_model_peer_first_then_repo():
-    """链序：本地→他机→模型库→在线。他机有 → copy（模型库不该被问）。"""
+def test_ensure_model_repo_first_chain():
+    """链序：本地→模型库→他机→在线。模型库有 → repo（他机不该被查）。"""
     r = _FakeRedis()
     with patch.object(model_dist, "node_models", AsyncMock(return_value=[])), \
-         patch.object(model_dist, "inventory", AsyncMock(return_value={"X1": ["Qwen3-8B"]})), \
-         patch.object(model_dist, "copy_between_nodes", AsyncMock()), \
-         patch.object(model_repo, "repo_fetch", AsyncMock(side_effect=AssertionError("不该问模型库"))):
-        src = _run(model_dist.ensure_model(r, "X2", "Qwen3-8B"))
-    assert src == "copy:X1"
-
-
-def test_ensure_model_repo_after_peer_miss():
-    """他机无 → 模型库 → repo。"""
-    r = _FakeRedis()
-    with patch.object(model_dist, "node_models", AsyncMock(return_value=[])), \
-         patch.object(model_dist, "inventory", AsyncMock(return_value={})), \
-         patch.object(model_repo, "repo_fetch", AsyncMock(return_value=True)):
+         patch.object(model_repo, "repo_fetch", AsyncMock(return_value=True)), \
+         patch.object(model_dist, "inventory", AsyncMock(side_effect=AssertionError("不该查他机"))):
         src = _run(model_dist.ensure_model(r, "X2", "Qwen3-8B"))
     assert src == "repo"
+
+
+def test_ensure_model_repo_miss_falls_to_copy():
+    """模型库无 → 他机 → copy。"""
+    r = _FakeRedis()
+    with patch.object(model_dist, "node_models", AsyncMock(return_value=[])), \
+         patch.object(model_repo, "repo_fetch", AsyncMock(return_value=False)), \
+         patch.object(model_dist, "inventory", AsyncMock(return_value={"X1": ["Qwen3-8B"]})), \
+         patch.object(model_dist, "copy_between_nodes", AsyncMock()):
+        src = _run(model_dist.ensure_model(r, "X2", "Qwen3-8B"))
+    assert src == "copy:X1"
 
 
 def test_ensure_model_repo_miss_falls_to_copy():
