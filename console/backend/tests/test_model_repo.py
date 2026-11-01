@@ -103,17 +103,6 @@ def test_ensure_model_repo_miss_falls_to_copy():
     assert src == "copy:X1"
 
 
-def test_ensure_model_repo_miss_falls_to_copy():
-    """仓库无货 → 回落他机拷贝。"""
-    r = _FakeRedis()
-    with patch.object(model_dist, "node_models", AsyncMock(return_value=[])), \
-         patch.object(model_repo, "repo_fetch", AsyncMock(return_value=False)), \
-         patch.object(model_dist, "inventory", AsyncMock(return_value={"X1": ["Qwen3-8B"]})), \
-         patch.object(model_dist, "copy_between_nodes", AsyncMock()):
-        src = _run(model_dist.ensure_model(r, "X2", "Qwen3-8B"))
-    assert src == "copy:X1"
-
-
 def test_ensure_model_repo_error_falls_to_download():
     """他机无 + 模型库抛错 → 回落在线拉取（链路不断）。"""
     r = _FakeRedis()
