@@ -117,7 +117,7 @@ async def repo_fetch(r, node: str, model: str) -> bool:
             return False                       # 仓库里没有/不完整 → 回落
         part = f"{model}.hs-part"
         await _emit(r, "INFO",
-                    f"model ▸ {node} 从全局仓库拉取 {model}（{cfg['url']}）", node=node)
+                    f"model ▸ {node} 从模型库拉取 {model}（{cfg['url']}）", node=node)
         cmd = (f"rm -rf {ddir}/{part} && cp -a {src_path} {ddir}/{part} && "
                f"mv {ddir}/{part} {ddir}/{model}")
         rc, out = await _ssh_run(s, cmd)
@@ -126,5 +126,5 @@ async def repo_fetch(r, node: str, model: str) -> bool:
         if rc != 0:
             await _ssh_run(s, f"rm -rf {ddir}/{part}")
             raise RuntimeError(f"从仓库拷贝失败: {out[:200]}")
-    await _emit(r, "OK", f"model ▸ {model} 已从全局仓库就位 → {node}", node=node)
+    await _emit(r, "OK", f"model ▸ {model} 已从模型库就位 → {node}", node=node)
     return True

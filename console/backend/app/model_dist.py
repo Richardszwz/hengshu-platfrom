@@ -304,14 +304,7 @@ async def ensure_model(r, node: str, model: str, repo: str = "") -> str:
         await _emit(r, "WARN",
                     f"model ▸ {node} 上 {model} 目录存在但不完整（缺 config.json/权重），"
                     f"重新拉取补齐", node=node)
-    # 第 1 级：全局模型仓库（NFS/Samba）——启用才尝试，失败/无货静默回落
-    from . import model_repo
-    try:
-        if await model_repo.repo_fetch(r, node, model):
-            return "repo"
-    except Exception as e:
-        await _emit(r, "WARN", f"model ▸ 全局仓库拉取失败（回落他机拷贝/在线拉）: {e}", node=node)
-    # 第 2 级：他机查找
+    # 第 1 级：他机查找（内网直连最快）
     inv = {n: [m for m in ms if not m.endswith(".hs-part")]
            for n, ms in (await inventory(r)).items()}
     src = next((n for n, ms in inv.items() if n != node and model in ms), None)
@@ -321,6 +314,13 @@ async def ensure_model(r, node: str, model: str, repo: str = "") -> str:
         await copy_between_nodes(r, src, node, model)
         await _emit(r, "OK", f"model ▸ {model} 拷贝完成 {src} → {node}", node=node)
         return f"copy:{src}"
+    # 第 2 级：模型库（NFS/Samba 全局仓库）——启用才尝试，失败/无货回落在线拉
+    from . import model_repo
+    try:
+        if await model_repo.repo_fetch(r, node, model):
+            return "repo"
+    except Exception as e:
+        await _emit(r, "WARN", f"model ▸ 模型库拉取失败（回落在线拉取）: {e}", node=node)
     # 在线拉取前明示查找范围（防「X1 明明有」类困惑——路径/目录名不一致是常见根因）
     probed = []
     for n in inv:

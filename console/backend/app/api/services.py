@@ -149,16 +149,15 @@ async def launch_service(node_id: str, req: StartServiceReq, r=Depends(deps.get)
             conn_cfg = await r.hgetall(f"hs:conn:{node_id}")
             if conn_cfg.get("agent_shm_size") and not req.shm_size:
                 req.shm_size = conn_cfg["agent_shm_size"]
-            # 镜像预检（启动是低频操作，一次 has 调用代价可忽略）：
-            # 缺镜像 → 先他机内网拷贝，再镜像库——受理制下 agent 的错误进事件流不进 HTTP 响应，
-            # 靠 502 回包分支永远等不到，必须前置
+            # 镜像预检分类：私有镜像（hengshu/ 自建）只能来自 dist 镜像库（hub 必无，绝不转在线拉）；
+            # 公版镜像 dist 尝试后允许在线拉。他机拷贝对两者都先试（省出口带宽）。
+            _is_private = req.image.startswith("hengshu/")
             try:
                 src_img = await model_dist.ensure_image(r, node_id, req.image)
                 if src_img != "local":
                     await model_dist._emit(r, "OK",
                                            f"svc ▸ {node_id} 镜像就绪（{src_img}）", node=node_id)
             except Exception as e2:
-                # 他机无镜像 → console 镜像库分发；也失败则照常下发（agent 在线拉取）
                 await model_dist._emit(r, "INFO",
                                        f"svc ▸ {node_id} 他机无镜像（{str(e2)[:80]}），尝试镜像库…",
                                        node=node_id)
@@ -166,8 +165,14 @@ async def launch_service(node_id: str, req: StartServiceReq, r=Depends(deps.get)
                 try:
                     await image_registry.push_image(r, node_id, req.image)
                 except Exception as e3:
-                    # 镜像库也失败必须留痕（此前静默 pass，S1 启动时镜像库目录未配好
-                    # 无声失败 → agent 转在线拉取，用户完全看不到镜像库这条链）
+                    if _is_private:
+                        # 私有镜像 dist 无 → 中止（转在线拉必失败且浪费时间，S1 实录）
+                        await model_dist._emit(
+                            r, "ERR",
+                            f"svc ▸ {node_id}/{req.name} 私有镜像 {req.image} 在镜像库（dist）中不存在，"
+                            f"启动中止。请将对应 tar 放入 dist 或重新构建：{str(e3)[:150]}",
+                            node=node_id)
+                        return
                     await model_dist._emit(r, "WARN",
                                            f"svc ▸ {node_id} 镜像库分发失败（agent 将尝试在线拉取）: {e3}",
                                            node=node_id)

@@ -82,12 +82,23 @@ def test_mount_cmds():
     assert "guest" in guest
 
 
-def test_ensure_model_repo_first_chain():
-    """优先级链：仓库有 → repo（不查他机不在线拉）。"""
+def test_ensure_model_peer_first_then_repo():
+    """链序：本地→他机→模型库→在线。他机有 → copy（模型库不该被问）。"""
     r = _FakeRedis()
     with patch.object(model_dist, "node_models", AsyncMock(return_value=[])), \
-         patch.object(model_repo, "repo_fetch", AsyncMock(return_value=True)), \
-         patch.object(model_dist, "inventory", AsyncMock(side_effect=AssertionError("不该查他机"))):
+         patch.object(model_dist, "inventory", AsyncMock(return_value={"X1": ["Qwen3-8B"]})), \
+         patch.object(model_dist, "copy_between_nodes", AsyncMock()), \
+         patch.object(model_repo, "repo_fetch", AsyncMock(side_effect=AssertionError("不该问模型库"))):
+        src = _run(model_dist.ensure_model(r, "X2", "Qwen3-8B"))
+    assert src == "copy:X1"
+
+
+def test_ensure_model_repo_after_peer_miss():
+    """他机无 → 模型库 → repo。"""
+    r = _FakeRedis()
+    with patch.object(model_dist, "node_models", AsyncMock(return_value=[])), \
+         patch.object(model_dist, "inventory", AsyncMock(return_value={})), \
+         patch.object(model_repo, "repo_fetch", AsyncMock(return_value=True)):
         src = _run(model_dist.ensure_model(r, "X2", "Qwen3-8B"))
     assert src == "repo"
 
@@ -103,15 +114,23 @@ def test_ensure_model_repo_miss_falls_to_copy():
     assert src == "copy:X1"
 
 
-def test_ensure_model_repo_error_falls_back():
-    """仓库挂载失败（抛错）→ 回落他机拷贝，链路不断。"""
+def test_ensure_model_repo_error_falls_to_download():
+    """他机无 + 模型库抛错 → 回落在线拉取（链路不断）。"""
     r = _FakeRedis()
-    with patch.object(model_dist, "node_models", AsyncMock(return_value=[])), \
+    r.hashes["hs:conn:X2"] = {"host": "h", "username": "u"}
+    # node_models 序列：本地检查×2（have/all_dirs）空 → 轮询时模型出现
+    nm = AsyncMock(side_effect=[[], [], [], ["Qwen3-8B"]])
+    with patch.object(model_dist, "node_models", nm), \
+         patch.object(model_dist, "inventory", AsyncMock(return_value={})), \
          patch.object(model_repo, "repo_fetch", AsyncMock(side_effect=RuntimeError("mount fail"))), \
-         patch.object(model_dist, "inventory", AsyncMock(return_value={"X1": ["Qwen3-8B"]})), \
-         patch.object(model_dist, "copy_between_nodes", AsyncMock()):
+         patch.object(model_dist, "_agent_addr", AsyncMock(return_value="http://x2:9100")), \
+         patch("asyncio.sleep", AsyncMock()), \
+         patch("httpx.AsyncClient") as ac:
+        cli = AsyncMock()
+        resp = AsyncMock(status_code=200)
+        resp.json = lambda: {"accepted": True}
+        cli.post = AsyncMock(return_value=resp)
+        ac.return_value.__aenter__ = AsyncMock(return_value=cli)
+        ac.return_value.__aexit__ = AsyncMock(return_value=False)
         src = _run(model_dist.ensure_model(r, "X2", "Qwen3-8B"))
-    assert src == "copy:X1"
-    # 事件流有 WARN 留痕
-    warns = [ln for ln in r.lists.get("hs:events", []) if "仓库拉取失败" in ln]
-    assert warns
+    assert src == "download"

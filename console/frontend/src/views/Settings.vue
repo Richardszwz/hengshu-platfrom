@@ -196,8 +196,8 @@
     <!-- 全局模型仓库 -->
     <div class="panel">
       <div class="p-head">
-        <h3>全局模型仓库（NFS / Samba）</h3>
-        <span class="sub">启用后模型获取顺序：全局仓库 → 集群内他机拷贝 → 在线拉取；仓库不可用自动回落，不阻塞启动</span>
+        <h3>模型库（NFS / Samba）</h3>
+        <span class="sub">启用后模型获取顺序：本地 → 集群内他机拷贝 → 模型库 → 在线拉取；模型库不可用自动回落，不阻塞启动</span>
       </div>
       <div class="row">
         <label><input type="checkbox" v-model="repo.enabled" /> 启用</label>
