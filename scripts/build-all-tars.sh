@@ -18,16 +18,22 @@ for comp in agent router console hse image-server; do
   for arch in amd64 arm64; do
     suffix=$arch; [ "$arch" = amd64 ] && suffix=x86_64; [ "$arch" = arm64 ] && suffix=aarch64
     echo "==> $comp linux/$arch → dist/$comp-$suffix.tar"
-    # image-server：arm64 基础镜像不同（Blackwell/Jetson 需 NGC pytorch，CUDA 12.8+）
+    # 基础镜像按组件分开传——全局 BASE_IMAGE 盲传给所有组件会把 agent 打到 pytorch 上（4.3GB 事故实录）：
+    # - image-server arm64：NGC pytorch（Blackwell/Jetson 需 CUDA 12.8+）
+    # - image-server amd64：可用 BASE_IMAGE 环境变量换镜像源（docker.io 不通时 daocloud）
+    # - agent/router/console/hse：Dockerfile 自带默认基础镜像，不传 BASE_IMAGE
     EXTRA_ARGS=""
-    if [ "$comp" = image-server ] && [ "$arch" = arm64 ]; then
-      EXTRA_ARGS="--build-arg BASE_IMAGE=nvcr.io/nvidia/pytorch:25.09-py3"
+    if [ "$comp" = image-server ]; then
+      if [ "$arch" = arm64 ]; then
+        EXTRA_ARGS="--build-arg BASE_IMAGE=nvcr.io/nvidia/pytorch:25.09-py3"
+      elif [ -n "${BASE_IMAGE:-}" ]; then
+        EXTRA_ARGS="--build-arg BASE_IMAGE=$BASE_IMAGE"
+      fi
     fi
     docker buildx build --platform "linux/$arch" \
       -f "${DFILE[$comp]}" -t "hengshu/$comp:latest" \
       --output "type=docker,dest=dist/$comp-$suffix.tar" \
       $EXTRA_ARGS \
-      ${BASE_IMAGE:+--build-arg BASE_IMAGE=$BASE_IMAGE} \
       ${NODE_IMAGE:+--build-arg NODE_IMAGE=$NODE_IMAGE} \
       "${CTX[$comp]}"
   done
