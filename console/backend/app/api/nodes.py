@@ -391,6 +391,32 @@ async def nccl_test(req: NcclTestIn, r=Depends(deps.get)) -> dict:
     master_ip = node_info[req.nodes[0]]["ip"]
     world = len(req.nodes)
 
+    # 自定义命令 = 单点编排模式：只在 master（首个勾选节点）执行，由命令自行跨机编排
+    # （mpirun -np N -H … -x 转发环境变量）。其余节点只回显"由 master 编排"。
+    # 留空 = 默认 torchrun all_reduce，每节点各起一个 rank（原路径）。
+    if req.cmd.strip():
+        info = node_info[req.nodes[0]]
+        payload = {"rank": 0, "world": world, "master_addr": master_ip,
+                   "master_port": req.master_port, "nic": info["nic"], "image": req.image,
+                   "cmd": req.cmd, "env": req.env}
+        try:
+            async with httpx.AsyncClient(timeout=170.0, trust_env=False) as c:
+                resp = await c.post(f"{info['addr']}/nccl-test", json=payload)
+                d = resp.json()
+        except Exception as e:
+            d = {"ok": False, "tail": [f"{type(e).__name__}: {e}"]}
+        d["node"], d["ip"], d["nic"] = req.nodes[0], info["ip"], info["nic"]
+        results = [d] + [{"node": nid, "ip": node_info[nid]["ip"], "nic": node_info[nid]["nic"],
+                          "ok": True, "skipped": True,
+                          "tail": ["单点编排模式：本节点由 master 上的命令编排"]}
+                         for nid in req.nodes[1:]]
+        bw = ""
+        for ln in d.get("tail", []):
+            if "bus_bandwidth_GBps" in ln or "Avg bus bandwidth" in ln:
+                bw = ln.strip()
+        return {"ok": bool(d.get("ok")), "master": req.nodes[0], "master_ip": master_ip,
+                "bandwidth": bw, "results": results, "single_cmd": True}
+
     async def _one(rank: int, nid: str) -> dict:
         info = node_info[nid]
         payload = {"rank": rank, "world": world, "master_addr": master_ip,

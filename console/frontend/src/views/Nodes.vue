@@ -147,11 +147,15 @@
         <button class="op go" :disabled="ncclRunning || !ncclReady" @click="runNccl">
           {{ ncclRunning ? 'NCCL 测试执行中…' : '③ NCCL 测试' }}</button>
       </div>
-      <div class="nccl-form">
-        <input v-model.trim="ncclCmd" class="inp" style="flex:1;min-width:320px"
-               placeholder="自定义测试指令（留空=默认 torchrun all_reduce；可用 $RANK/$WORLD_SIZE/$MASTER_ADDR 环境变量）" />
-        <input v-model.trim="ncclEnvText" class="inp" style="flex:1;min-width:280px"
-               placeholder="附加环境变量，空格分隔：NCCL_IB_HCA=mlx5_0 NCCL_IB_GID_INDEX=3" />
+      <div class="nccl-stack">
+        <label class="nccl-lbl">附加环境变量
+          <textarea v-model.trim="ncclEnvText" class="inp nccl-ta" rows="2" spellcheck="false"
+                    placeholder="空格分隔：NCCL_IB_HCA=mlx5_0 NCCL_IB_GID_INDEX=3"></textarea>
+        </label>
+        <label class="nccl-lbl">运行命令<span class="dim">（留空 = 默认 torchrun all_reduce，每节点各起一个 rank；自定义命令只在 master 单点执行，mpirun 类跨机编排用它）</span>
+          <textarea v-model.trim="ncclCmd" class="inp nccl-ta" rows="3" spellcheck="false"
+                    placeholder="自定义测试指令（只在首个勾选节点执行）；可用 $RANK / $WORLD_SIZE / $MASTER_ADDR 环境变量"></textarea>
+        </label>
       </div>
       <div v-if="pingResult" class="nccl-result" :class="{ bad: !pingResult.ok }">
         <div class="nccl-head">{{ pingResult.ok ? '✓ 链路互通' : '✗ 存在不通链路' }}</div>
@@ -171,9 +175,10 @@
           <b v-if="ncclResult.bandwidth" style="color:var(--cyan)">{{ ncclResult.bandwidth }}</b>
         </div>
         <div v-for="r in ncclResult.results" :key="r.node" class="nccl-node-result">
-          <span class="st" :class="r.ok ? 'ok' : 'bad'"><i></i>{{ r.ok ? '通过' : '失败' }}</span>
+          <span v-if="r.skipped" class="st"><i></i>由 master 编排</span>
+          <span v-else class="st" :class="r.ok ? 'ok' : 'bad'"><i></i>{{ r.ok ? '通过' : '失败' }}</span>
           <b>{{ r.node }}</b> <span class="dim">{{ r.nic }} · {{ r.ip }}</span>
-          <pre v-if="!r.ok" class="svc-log">{{ (r.tail || []).join('\n') }}</pre>
+          <pre v-if="!r.ok || ncclResult.single_cmd" class="svc-log">{{ (r.tail || []).join('\n') }}</pre>
         </div>
       </div>
       <p class="svc-dim">流程：选节点选网卡 → ① ping 验证所选网卡互通 → ② 免密互通（节点间 ssh 免密）→ ③ NCCL all_reduce（数据面 RoCE，NCCL_IB_* 在环境变量框配）。NCCL环境按钮=镜像就位+torch/nccl 自检。</p>
@@ -918,6 +923,10 @@ onUnmounted(() => clearInterval(timer))
 .nic-chip.down { border-color: rgba(255,77,106,.4); color: var(--red); opacity: .7; }
 .nic-chip.virt { opacity: .45; }
 .nccl-form { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; margin: 8px 0; }
+.nccl-stack { display: flex; flex-direction: column; gap: 10px; margin: 10px 0; }
+.nccl-lbl { display: flex; flex-direction: column; gap: 5px; font-size: 12px; color: var(--txt-dim); }
+.nccl-ta { width: 100%; box-sizing: border-box; font-family: var(--mono); font-size: 12.5px;
+  padding: 10px 12px; line-height: 1.6; resize: vertical; min-height: 52px; }
 .nccl-node { display: flex; gap: 6px; align-items: center; font-size: 12px; cursor: pointer; }
 .nccl-nic { width: 260px; }
 .nccl-nic-sm { width: 190px; margin-left: 6px; }
