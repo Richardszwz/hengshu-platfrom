@@ -1,10 +1,9 @@
 """NCCL 测试 API：单点编排模式（自定义命令只在 master 执行）+ 默认逐节点路径。"""
 import asyncio
 import json
+from typing import ClassVar
 
 import fakeredis.aioredis
-import pytest
-
 from app.api import nodes as nodes_api
 
 
@@ -30,7 +29,7 @@ class _Resp:
 
 class _FakeClient:
     """记录 post 调用；master 返回带带宽行的 tail。"""
-    calls: list = []
+    calls: ClassVar[list] = []
 
     def __init__(self, *a, **k):
         pass
