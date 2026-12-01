@@ -114,8 +114,10 @@
 | Agent（平台自动配） | `NODE_ID` / `REDIS_URL` | 自动 | 纳管时由安装链路注入，无需手工 |
 
 ```bash
-# Redis（任一可达地址，生产建议独立部署）
-docker run -d --name hengshu-redis -p 6379:6379 redis:7
+# Redis（任一可达地址，生产建议独立部署；--appendonly 落盘持久化，重启不清零）
+docker run -d --name hengshu-redis -p 6379:6379 \
+  -v ./data/redis:/data --restart unless-stopped \
+  redis:7 --appendonly yes --appendfsync everysec
 
 # Console（管理面）
 docker load < console-x86_64.tar        # arm64 机器用 aarch64 包
