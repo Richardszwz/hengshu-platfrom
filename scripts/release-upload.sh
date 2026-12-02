@@ -19,7 +19,8 @@ echo "==> 获取/创建 release $TAG"
 RID=$(curl -sSL -H "$AUTH" "$API/releases/tags/$TAG" 2>/dev/null | grep -o '"id": *[0-9]*' | head -1 | awk '{print $2}')
 if [ -z "$RID" ]; then
   # 中文 body 走文件（git-bash curl 直接传中文会变 GBK → GitHub 400）
-  BODY=$(mktemp)
+  # 注意 mktemp 的 /tmp 是 MSYS 路径，原生 curl 读不到——文件放工作区
+  BODY=".release-body-$$.json"
   printf '{"tag_name":"%s","name":"衡枢 HENGSHU %s","body":"气隙交付 tar 包（双架构）。一键安装见 scripts/install.sh / install.ps1","draft":false,"prerelease":false}' "$TAG" "$TAG" > "$BODY"
   RID=$(curl -fsSL -X POST -H "$AUTH" -H "Content-Type: application/json; charset=utf-8" \
         --data-binary @"$BODY" \
