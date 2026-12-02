@@ -6,7 +6,7 @@
 
 A single OpenAI-compatible entry point (VIP :9000) that turns a fleet of heterogeneous GPU inference machines into one managed cluster: score-based scheduling + session affinity + automatic failover, with a web console (:8080), one-command node onboarding, and air-gapped offline delivery via dual-architecture tar packages.
 
-**Current version v1.2.0**
+**Current version v1.3.0**
 
 ## Why HENGSHU
 
@@ -45,16 +45,21 @@ Running multiple LLM instances across several GPU servers usually means fragment
 **Linux** (x86_64 / aarch64, auto-detected):
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Richardszwz/hengshu-platfrom/main/scripts/install.sh | bash
+# Private repo — a PAT (repo read scope) is required
+export HS_GITHUB_TOKEN=ghp_xxx
+curl -fsSL -H "Authorization: Bearer $HS_GITHUB_TOKEN" \
+  https://raw.githubusercontent.com/Richardszwz/hengshu-platfrom/main/scripts/install.sh | bash
 ```
 
 **Windows** (PowerShell, requires Docker Desktop):
 
 ```powershell
-irm https://raw.githubusercontent.com/Richardszwz/hengshu-platfrom/main/scripts/install.ps1 | iex
+$env:HS_GITHUB_TOKEN="ghp_xxx"
+irm -Headers @{Authorization="Bearer $env:HS_GITHUB_TOKEN"} `
+  https://raw.githubusercontent.com/Richardszwz/hengshu-platfrom/main/scripts/install.ps1 | iex
 ```
 
-Zero-question install: pulls the arch-matched delivery tar from GitHub Release → docker load → starts redis (AOF persistence) + console :8080 + router :9000 + hse :9100 → health check. Admin password / API key / master key are all **auto-generated and printed**, and also saved to `~/hengshu/.env` (owner-readable only). License activation, node onboarding, routing rules, semantic engine, and model library are all configured via the web UI after install.
+Zero-question install: pulls the arch-matched delivery tar from GitHub Release (**sha256-verified per package** against the release manifest, resumable downloads, idempotent re-runs that skip completed steps) → docker load → starts redis (AOF persistence) + console :8080 + router :9000 + hse :9100 → health check. Admin password / API key / master key are all **auto-generated and printed**, and also saved to `~/hengshu/.env` (owner-readable only). License activation, node onboarding, routing rules, semantic engine, and model library are all configured via the web UI after install.
 
 Common options: `--dir PATH` install directory | `--with-image-server` also pulls the image-service tar (~13GB) | on an already-installed platform: `install.sh --image-server-only`. Env overrides: `HS_ADMIN_PASSWORD` / `HS_LAN_IP` / `HS_VERSION`.
 
@@ -113,7 +118,7 @@ pytest scripts/tests                # 3 (bench baseline tooling)
 
 ## Documentation
 
-- **User Guide**: `docs/USER_GUIDE.md` (Word edition `docs/衡枢HENGSHU-用户指南-v1.2.0.docx`, versioned in lockstep)
+- **User Guide**: `docs/USER_GUIDE.md` (Word edition `docs/衡枢HENGSHU-用户指南-v1.3.0.docx`, versioned in lockstep)
 - License issuance: `dist/license-tool` (CLI + GUI, Ed25519 air-gapped activation)
 
 ## License & Editions

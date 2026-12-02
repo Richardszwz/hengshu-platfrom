@@ -6,7 +6,7 @@
 
 统一 OpenAI 兼容入口（VIP:9000），SSH 纳管异构推理机集群：语义/规则智能路由 + 评分调度（v1/v2/shadow）+ 会话保持 + 流式故障迁移 + 多机 PP/TP 并行（Ray + vLLM），控制台（:8080）全节点可部署，气隙 tar 交付。商业化两层授权：基本 License + HSE 引擎 STD/PRO/ENT 能力位（Ed25519 气隙激活）。
 
-**当前版本 v1.2.0**
+**当前版本 v1.3.0**
 
 ## 组件
 
@@ -109,7 +109,7 @@ pytest scripts/tests                # 3（基线工具）
 
 ## 文档
 
-- **用户指南**：`docs/USER_GUIDE.md`（Word 版 `docs/衡枢HENGSHU-用户指南-v1.2.0.docx`，与版本绑定同步迭代）
+- **用户指南**：`docs/USER_GUIDE.md`（Word 版 `docs/衡枢HENGSHU-用户指南-v1.3.0.docx`，与版本绑定同步迭代）
 - 许可证签发：`dist/license-tool`（CLI+GUI，Ed25519 气隙激活）
 
 ## 尚未实现（P3）
