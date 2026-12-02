@@ -85,20 +85,26 @@ function Test-Sha($path, $name) {
     ((Get-FileHash $path -Algorithm SHA256).Hash.ToLower()) -eq $ManifestMap[$name].sha
 }
 
-# ---------- 下载（curl.exe 续传；sha256 匹配跳过） ----------
+# ---------- 下载（下到 .download 临时文件→校验→转正；不用 -C - 续传——302 重定向下不可靠） ----------
 function Get-Tar($f) {
     $dst = Join-Path "$Dir\dist" $f
     if ((Test-Path $dst) -and (Test-Sha $dst $f)) { Log "跳过（sha256 匹配）: $f"; return }
     Log "下载 $f"
+    $part = "$dst.download"
+    if (Test-Path $part) { Remove-Item $part -Force }
     if ($Token) {
         $aid = Get-AssetId $f
         if (-not $aid) { Die "release 里没有资产: $f" }
-        curl.exe -fSL --retry 3 -C - -H "Authorization: Bearer $Token" -H "Accept: application/octet-stream" -o $dst "$Api/releases/assets/$aid"
+        curl.exe -fSL --retry 3 -H "Authorization: Bearer $Token" -H "Accept: application/octet-stream" -o $part "$Api/releases/assets/$aid"
     } else {
-        curl.exe -fSL --retry 3 -C - -o $dst "$BaseUrl/$f"
+        curl.exe -fSL --retry 3 -o $part "$BaseUrl/$f"
     }
     if ($LASTEXITCODE -ne 0) { Die "下载失败: $f（私有库需 HS_GITHUB_TOKEN）" }
-    if (-not (Test-Sha $dst $f)) { Remove-Item $dst -Force; Die "sha256 校验失败: $f（已删除，重跑会重下）" }
+    if (Test-Sha $part $f) {
+        Move-Item $part $dst -Force
+    } else {
+        Remove-Item $part -Force; Die "sha256 校验失败: $f（已删除，重跑会重下）"
+    }
 }
 
 foreach ($c in @("console","router","hse","agent")) { Get-Tar "$c-$arch.tar" }

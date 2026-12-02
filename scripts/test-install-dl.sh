@@ -34,7 +34,9 @@ verify_sha() {
 f="router-aarch64.tar"
 aid=$(asset_id "$f")
 echo "下载 $f (asset $aid)"
-curl -fSL --retry 2 -C - -H "Authorization: Bearer $TOKEN" -H "Accept: application/octet-stream" \
-  -o "$DIR/dist/$f" "$API/releases/assets/$aid"
+rm -f "$DIR/dist/$f" "$DIR/dist/$f.download"
+curl -fSL --retry 2 -H "Authorization: Bearer $TOKEN" -H "Accept: application/octet-stream" \
+  -o "$DIR/dist/$f.download" "$API/releases/assets/$aid"
+mv "$DIR/dist/$f.download" "$DIR/dist/$f"
 if verify_sha "$DIR/dist/$f" "$f"; then echo "✓ sha256 校验通过"; else echo "× 校验失败"; exit 1; fi
 if [ -f "$DIR/dist/$f" ] && verify_sha "$DIR/dist/$f" "$f"; then echo "✓ 幂等跳过逻辑通过"; fi

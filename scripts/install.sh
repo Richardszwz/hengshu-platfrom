@@ -121,7 +121,9 @@ verify_sha() {  # verify_sha <path> <name>
   [ "$(sha256sum "$1" | awk '{print $1}' | sed 's/^\\//')" = "$expect" ]
 }
 
-# ---------- 下载 tar（断点续传；已存在且 sha256 匹配则跳过） ----------
+# ---------- 下载 tar（下到临时文件→校验→转正；不用 -C - 续传） ----------
+# 教训：-C - 对「API 302→S3 签名 URL」的资产接口续传不可靠（重定向后 Range 错位，
+# 实测续传后文件比原包多 1.4MB 且哈希不符）——宁可重下，不要续错。
 dl() {  # dl <file>
   local f="$1" tmp="$DIR/dist/$f"
   if [ -f "$tmp" ] && verify_sha "$tmp" "$f"; then
@@ -129,17 +131,23 @@ dl() {  # dl <file>
     return 0
   fi
   log "下载 $f"
+  local part="$tmp.download"
+  rm -f "$part"
   if [ -n "$TOKEN" ]; then
     # 私有库：资产 API + octet-stream
     local aid; aid=$(asset_id "$f")
     [ -n "$aid" ] || die "release 里没有资产: $f"
-    curl -fSL --retry 3 -C - -H "Authorization: Bearer $TOKEN" -H "Accept: application/octet-stream" \
-      -o "$tmp" "$API/releases/assets/$aid" || die "下载失败: $f"
+    curl -fSL --retry 3 -H "Authorization: Bearer $TOKEN" -H "Accept: application/octet-stream" \
+      -o "$part" "$API/releases/assets/$aid" || die "下载失败: $f"
   else
     # 公开库：直链
-    curl -fSL --retry 3 -C - -o "$tmp" "$BASE_URL/$f" || die "下载失败: $f（私有库需 HS_GITHUB_TOKEN）"
+    curl -fSL --retry 3 -o "$part" "$BASE_URL/$f" || die "下载失败: $f（私有库需 HS_GITHUB_TOKEN）"
   fi
-  verify_sha "$tmp" "$f" || { rm -f "$tmp"; die "sha256 校验失败: $f（已删除，重跑会重下）"; }
+  if verify_sha "$part" "$f"; then
+    mv "$part" "$tmp"
+  else
+    rm -f "$part"; die "sha256 校验失败: $f（已删除，重跑会重下）"
+  fi
 }
 
 if [ "$IMG_ONLY" = 0 ]; then
