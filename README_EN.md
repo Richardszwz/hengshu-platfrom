@@ -119,3 +119,7 @@ pytest scripts/tests                # 3 (bench baseline tooling)
 ## License & Editions
 
 Commercial software. Base License (subscription / perpetual) + HSE engine capability packs (STD / PRO / ENT), activated offline via Ed25519-signed license bound to cluster fingerprint. Contact us for evaluation.
+
+## Not Yet Implemented (P3)
+
+- N-active-1-standby VIP failover (Keepalived), HA console
