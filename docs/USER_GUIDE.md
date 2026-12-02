@@ -75,7 +75,32 @@
 
 **目标：10 分钟跑通「纳管一台推理机 → 起一个模型 → 统一入口发问」。**
 
-### 2.0 部署前置条件检查清单
+### 2.0 一键安装（推荐）
+
+**Linux**（x86_64 / aarch64 自动探测）：
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Richardszwz/hengshu-platfrom/main/scripts/install.sh | bash
+```
+
+**Windows**（PowerShell，需 Docker Desktop）：
+
+```powershell
+irm https://raw.githubusercontent.com/Richardszwz/hengshu-platfrom/main/scripts/install.ps1 | iex
+```
+
+安装器行为：从 GitHub Release 拉取本架构交付 tar（console/router/hse + agent 双架构）→ docker load → 启动 redis（AOF 持久化）+ console + router + hse → 健康验收。**零提问**：admin 密码 / Router API Key / SECRET_KEY / HENGSHU_CRED_KEY 全部自动生成，打印一次并落盘 `<安装目录>/.env`（仅属主可读，立即备份）。装完打开 `http://<IP>:8080` 登录，License 激活、节点纳管、路由规则、语义引擎、模型库等全部在网页自主配置。
+
+| 选项 | 说明 |
+|---|---|
+| `--dir PATH` | 安装目录（默认 `~/hengshu` / `~\hengshu`） |
+| `--with-image-server` | 同时拉取图像服务镜像 tar（约 13GB，跑图像生成才需要） |
+| `--image-server-only` | 已装平台，事后补拉图像包进镜像库 |
+| 环境变量 | `HS_ADMIN_PASSWORD`（指定密码）/ `HS_LAN_IP` / `HS_VERSION` / `REDIS_IMAGE` |
+
+**气隙/无外网环境**：把 `dist/` 整个目录拷到目标机，跳过下载步骤手动执行 §2.1 的 docker load + run。
+
+### 2.0.1 部署前置条件检查清单
 
 逐项确认，全部打勾再开始：
 
@@ -870,4 +895,4 @@ LLM 端点（系统设置 → AutoOps 区）可配本机/集群节点/客户端�
 | v1.0.1 | v1.0.1 | 2026-10-23 | 三档路由策略完整章节（9.2 总览表）；图像路由收紧为 PRO/ENT 能力位（image_route）；chat→image 桥接（8.7，含 stream/SSE 心跳保活）；模型选择 auto/* 同义语义；节点运维（重启 Docker/删除真机清理）；驾驶舱 HSE 决策面板 |
 | v1.1.0 | v1.1.0 | 2026-10-23 | 多机并行完善（6.4）：PP/TP 策略选择（PP 默认——无 NVLink 官方推荐）+ 节点 GPU 数心跳上报与同构校验 + NCCL 互通自检可选前置 + 启动对话框策略区清晰化 |
 | v1.2.0 | v1.2.0 | 2026-10-26 | 规则条件组合逻辑 OR/AND（语义路由灵活化，9.2）；chat→image 桥接 URL 暂存+流式心跳；会话分布按真实落点模型聚合；服务自动恢复（外部停止拉起，6.5）；节点 stale 状态判定；品牌整合（Logo/版权）；主题系统（浅色）；前端统一版本源 |
-| v1.3.0 | v1.3.0 | 2026-11-01 | **生产强化五连（T0-T5，16 章）**：流式重试边界/调度 v2+shadow/Redis 降级/双维限流+计量拆分/凭据加密强化；可复现压测基线（16.6）。**驾驶舱改版**：租户分布环形图+模型用量排行三层重叠（log 轴）+事件流占两列。**AutoOps 自治运维（17 章）**：设备画像/故障规则库/趋势预测/运维助手对话+L0-L3 自愈执行器。**路由与可靠性**：三档定位明确化（§9.2：STD 答「哪台机器闲」、PRO 答「这个请求该给谁」）；多轮对话路由连续性（§9.6 短确认继承）；上游 4xx 原样透传；野容器自动纳管；镜像公私分类+模型获取链定序（本地→模型库→他机→在线拉）；NCCL 测试单点编排（§5.4）；图像桥接防伪造+注入标记清洗+图片 CORS |
+| v1.3.0 | v1.3.0 | 2026-11-01 | **生产强化五连（T0-T5，16 章）**：流式重试边界/调度 v2+shadow/Redis 降级/双维限流+计量拆分/凭据加密强化；可复现压测基线（16.6）。**驾驶舱改版**：租户分布环形图+模型用量排行三层重叠（log 轴）+事件流占两列。**AutoOps 自治运维（17 章）**：设备画像/故障规则库/趋势预测/运维助手对话+L0-L3 自愈执行器。**路由与可靠性**：三档定位明确化（§9.2：STD 答「哪台机器闲」、PRO 答「这个请求该给谁」）；多轮对话路由连续性（§9.6 短确认继承）；上游 4xx 原样透传；野容器自动纳管；镜像公私分类+模型获取链定序（本地→模型库→他机→在线拉）；NCCL 测试单点编排（§5.4）；图像桥接防伪造+注入标记清洗+图片 CORS。**一键安装**：Linux `install.sh` / Windows `install.ps1`，GitHub Release 托管全部交付 tar（image-server 分卷），零提问安装+网页自主配置；redis 部署改 AOF 持久化 |

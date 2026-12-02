@@ -34,6 +34,24 @@
 
 推理服务容器统一 `--gpus all` + `--restart unless-stopped`；模型缺失自动他机拷贝/在线拉取（**完整性校验后才下发启动**）；镜像缺失走镜像库推送（宿主机共享卷 docker load）。
 
+## 快速开始（一键安装，生产/演示）
+
+**Linux**（x86_64 / aarch64，自动探测）：
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Richardszwz/hengshu-platfrom/main/scripts/install.sh | bash
+```
+
+**Windows**（PowerShell，需 Docker Desktop）：
+
+```powershell
+irm https://raw.githubusercontent.com/Richardszwz/hengshu-platfrom/main/scripts/install.ps1 | iex
+```
+
+零提问安装：自动从 GitHub Release 拉取本架构交付 tar → docker load → 起 redis（AOF 持久化）+ console :8080 + router :9000 + hse :9100 → 健康验收。admin 密码 / API Key / 主密钥全部**自动生成并打印**，同时落盘 `~/hengshu/.env`（仅属主可读）。License 激活、节点纳管、路由规则、语义引擎、模型库等全部安装后打开网页自主配置。
+
+常用选项：`--dir PATH` 安装目录 ｜ `--with-image-server` 同时拉图像服务 tar（约 13GB）｜ 已装平台后补拉图像包：`install.sh --image-server-only`。环境变量覆盖：`HS_ADMIN_PASSWORD` / `HS_LAN_IP` / `HS_VERSION`。
+
 ## 快速开始（开发）
 
 ```bash

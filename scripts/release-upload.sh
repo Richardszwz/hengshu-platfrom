@@ -1,0 +1,66 @@
+#!/usr/bin/env bash
+# 把 dist/ 交付 tar 推到 GitHub Release（幂等：大小一致的资产跳过，不匹配的重传）
+# 前置：git credential 里已有 github.com 的 token（推送过即存在）
+# 用法: bash scripts/release-upload.sh [tag]    （默认 v1.3.0）
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+TAG="${1:-v1.3.0}"
+REPO="Richardszwz/hengshu-platfrom"
+API="https://api.github.com/repos/$REPO"
+UPLOAD="https://uploads.github.com/repos/$REPO"
+
+TOKEN=$(printf "protocol=https\nhost=github.com\n\n" | git credential fill | awk -F= '/^password=/{print $2}')
+[ -n "$TOKEN" ] || { echo "× git credential 里没有 github.com token"; exit 1; }
+AUTH="Authorization: Bearer $TOKEN"
+
+echo "==> 获取/创建 release $TAG"
+RID=$(curl -fsSL -H "$AUTH" "$API/releases/tags/$TAG" 2>/dev/null | grep -o '"id": *[0-9]*' | head -1 | awk '{print $2}')
+if [ -z "$RID" ]; then
+  RID=$(curl -fsSL -X POST -H "$AUTH" -H "Content-Type: application/json" \
+        -d "{\"tag_name\":\"$TAG\",\"name\":\"衡枢 HENGSHU $TAG\",\"body\":\"气隙交付 tar 包（双架构）。一键安装见 scripts/install.sh / install.ps1\",\"draft\":false,\"prerelease\":false}" \
+        "$API/releases" | grep -o '"id": *[0-9]*' | head -1 | awk '{print $2}')
+fi
+[ -n "$RID" ] || { echo "× release 创建失败"; exit 1; }
+echo "release id: $RID"
+
+# 现有资产清单（name|size|id）
+EXISTING=$(curl -fsSL -H "$AUTH" "$API/releases/$RID/assets?per_page=100" | grep -oE '"name": "[^"]+"|"size": [0-9]+|"id": [0-9]+' | paste - - - | sed 's/"name": //;s/"size": //;s/"id": //;s/"//g' || true)
+
+upload() {  # upload <local_path> <asset_name>
+  local path="$1" name="$2" size
+  size=$(stat -c %s "$path")
+  local row; row=$(echo "$EXISTING" | awk -v n="$name" '$1==n {print}')
+  if [ -n "$row" ]; then
+    local rsize rid
+    rsize=$(echo "$row" | awk '{print $2}'); rid=$(echo "$row" | awk '{print $3}')
+    if [ "$rsize" = "$size" ]; then echo "   跳过（已存在且大小一致）: $name"; return 0; fi
+    echo "   重传（大小不符）: $name"
+    curl -fsSL -X DELETE -H "$AUTH" "$API/releases/assets/$rid" >/dev/null
+  fi
+  echo "   上传 $name（$(echo "scale=1;$size/1048576" | bc)MB）…"
+  curl -fsSL --retry 3 -X POST -H "$AUTH" -H "Content-Type: application/octet-stream" \
+       --data-binary @"$path" "$UPLOAD/releases/$RID/assets?name=$name" | grep -o '"state": "[^"]*"' | head -1
+}
+
+for c in agent router console hse; do
+  for a in x86_64 aarch64; do
+    f="dist/$c-$a.tar"
+    [ -f "$f" ] && upload "$f" "$c-$a.tar"
+  done
+done
+
+# image-server 超 2GB/资产上限 → 分卷（1900MB/卷）
+for a in x86_64 aarch64; do
+  t="dist/image-server-$a.tar"
+  [ -f "$t" ] || continue
+  if [ ! -f "$t.part-aa" ]; then
+    echo "==> 分卷 $t"
+    split -b 1900m "$t" "$t.part-"
+  fi
+  for p in "$t".part-*; do
+    [ -f "$p" ] && upload "$p" "$(basename "$p")"
+  done
+done
+
+echo "OK: https://github.com/$REPO/releases/tag/$TAG"
