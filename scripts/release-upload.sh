@@ -15,7 +15,8 @@ TOKEN=$(printf "protocol=https\nhost=github.com\n\n" | git credential fill | awk
 AUTH="Authorization: Bearer $TOKEN"
 
 echo "==> 获取/创建 release $TAG"
-RID=$(curl -fsSL -H "$AUTH" "$API/releases/tags/$TAG" 2>/dev/null | grep -o '"id": *[0-9]*' | head -1 | awk '{print $2}')
+# 探测不带 -f：404（release 不存在）是正常分支，不能让它触发 set -e
+RID=$(curl -sSL -H "$AUTH" "$API/releases/tags/$TAG" 2>/dev/null | grep -o '"id": *[0-9]*' | head -1 | awk '{print $2}')
 if [ -z "$RID" ]; then
   RID=$(curl -fsSL -X POST -H "$AUTH" -H "Content-Type: application/json" \
         -d "{\"tag_name\":\"$TAG\",\"name\":\"衡枢 HENGSHU $TAG\",\"body\":\"气隙交付 tar 包（双架构）。一键安装见 scripts/install.sh / install.ps1\",\"draft\":false,\"prerelease\":false}" \
@@ -40,7 +41,7 @@ upload() {  # upload <local_path> <asset_name>
   fi
   echo "   上传 $name（$(echo "scale=1;$size/1048576" | bc)MB）…"
   curl -fsSL --retry 3 -X POST -H "$AUTH" -H "Content-Type: application/octet-stream" \
-       --data-binary @"$path" "$UPLOAD/releases/$RID/assets?name=$name" | grep -o '"state": "[^"]*"' | head -1
+       --data-binary @"$path" "$UPLOAD/releases/$RID/assets?name=$name" | grep -o '"state": "[^"]*"' | head -1 || true
 }
 
 for c in agent router console hse; do
