@@ -40,6 +40,24 @@ Running multiple LLM instances across several GPU servers usually means fragment
 | Jetson (Orin family) | arm64 | tegrastats injection; pynvml fallback | parser unit-tested |
 | DGX Spark (GB10 unified memory) | arm64 | pynvml with `/proc/meminfo` fallback | **verified on real hardware (S1/S3)** — Qwen-Image-2.1 image gen 82s end-to-end |
 
+## Quick Start (One-Command Install, Production/Demo)
+
+**Linux** (x86_64 / aarch64, auto-detected):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Richardszwz/hengshu-platfrom/main/scripts/install.sh | bash
+```
+
+**Windows** (PowerShell, requires Docker Desktop):
+
+```powershell
+irm https://raw.githubusercontent.com/Richardszwz/hengshu-platfrom/main/scripts/install.ps1 | iex
+```
+
+Zero-question install: pulls the arch-matched delivery tar from GitHub Release → docker load → starts redis (AOF persistence) + console :8080 + router :9000 + hse :9100 → health check. Admin password / API key / master key are all **auto-generated and printed**, and also saved to `~/hengshu/.env` (owner-readable only). License activation, node onboarding, routing rules, semantic engine, and model library are all configured via the web UI after install.
+
+Common options: `--dir PATH` install directory | `--with-image-server` also pulls the image-service tar (~13GB) | on an already-installed platform: `install.sh --image-server-only`. Env overrides: `HS_ADMIN_PASSWORD` / `HS_LAN_IP` / `HS_VERSION`.
+
 ## Quick Start (Development)
 
 ```bash
