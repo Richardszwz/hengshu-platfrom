@@ -45,18 +45,13 @@ Running multiple LLM instances across several GPU servers usually means fragment
 **Linux** (x86_64 / aarch64, auto-detected):
 
 ```bash
-# Private repo — a PAT (repo read scope) is required
-export HS_GITHUB_TOKEN=ghp_xxx
-curl -fsSL -H "Authorization: Bearer $HS_GITHUB_TOKEN" \
-  https://raw.githubusercontent.com/Richardszwz/hengshu-platfrom/main/scripts/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/Richardszwz/hengshu-platfrom/main/scripts/install.sh | bash
 ```
 
 **Windows** (PowerShell, requires Docker Desktop):
 
 ```powershell
-$env:HS_GITHUB_TOKEN="ghp_xxx"
-irm -Headers @{Authorization="Bearer $env:HS_GITHUB_TOKEN"} `
-  https://raw.githubusercontent.com/Richardszwz/hengshu-platfrom/main/scripts/install.ps1 | iex
+irm https://raw.githubusercontent.com/Richardszwz/hengshu-platfrom/main/scripts/install.ps1 | iex
 ```
 
 Zero-question install: pulls the arch-matched delivery tar from GitHub Release (**sha256-verified per package** against the release manifest, resumable downloads, idempotent re-runs that skip completed steps) → docker load → starts redis (AOF persistence) + console :8080 + router :9000 + hse :9100 → health check. Admin password / API key / master key are all **auto-generated and printed**, and also saved to `~/hengshu/.env` (owner-readable only). License activation, node onboarding, routing rules, semantic engine, and model library are all configured via the web UI after install.
