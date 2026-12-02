@@ -15,6 +15,7 @@ TOKEN=$(printf "protocol=https\nhost=github.com\n\n" | git credential fill | awk
 AUTH="Authorization: Bearer $TOKEN"
 
 echo "==> 获取/创建 release $TAG"
+PYBIN=$(command -v python3 || command -v python || echo "D:/hengshu/.venv/Scripts/python.exe")
 # 探测不带 -f：404（release 不存在）是正常分支，不能让它触发 set -e
 RID=$(curl -sSL -H "$AUTH" "$API/releases/tags/$TAG" 2>/dev/null | grep -o '"id": *[0-9]*' | head -1 | awk '{print $2}')
 if [ -z "$RID" ]; then
@@ -30,8 +31,14 @@ fi
 [ -n "$RID" ] || { echo "× release 创建失败"; exit 1; }
 echo "release id: $RID"
 
-# 现有资产清单（name|size|id）
-EXISTING=$(curl -fsSL -H "$AUTH" "$API/releases/$RID/assets?per_page=100" | grep -oE '"name": "[^"]+"|"size": [0-9]+|"id": [0-9]+' | paste - - - | sed 's/"name": //;s/"size": //;s/"id": //;s/"//g' || true)
+# 现有资产清单（python 解析紧凑 JSON，awk 行式解析会被嵌套 uploader 对象切断）
+curl -fsSL -H "$AUTH" "$API/releases/$RID/assets?per_page=100" > ".assets-$$.json"
+EXISTING=$("$PYBIN" -c "
+import json,sys
+for a in json.load(open('.assets-$$.json')):
+    print(a['name'], a['size'], a['id'])
+")
+rm -f ".assets-$$.json"
 
 upload() {  # upload <local_path> <asset_name>
   local path="$1" name="$2" size
@@ -68,5 +75,14 @@ for a in x86_64 aarch64; do
     [ -f "$p" ] && upload "$p" "$(basename "$p")"
   done
 done
+
+# 完整性清单（sha256+size，最后上传）：安装脚本靠它做跳过判定与下载校验
+MF="dist/manifest-$TAG.txt"
+echo "==> 生成清单 $MF"
+( cd dist && for f in *.tar *.tar.part-*; do
+    [ -f "$f" ] || continue
+    printf '%s  %s  %s\n' "$(sha256sum "$f" | awk '{print $1}')" "$(stat -c %s "$f")" "$f"
+  done | sort -k3 > "manifest-$TAG.txt" )
+upload "$MF" "$(basename "$MF")"
 
 echo "OK: https://github.com/$REPO/releases/tag/$TAG"

@@ -1,7 +1,9 @@
 ﻿# 衡枢 HENGSHU 一键安装（Windows 10/11，需 Docker Desktop）
 #
 # 一键安装（PowerShell，GitHub 拉取）：
-#   irm https://raw.githubusercontent.com/Richardszwz/hengshu-platfrom/main/scripts/install.ps1 | iex
+#   $env:HS_GITHUB_TOKEN="ghp_xxx"   # 仓库为 private，必须（PAT 需 repo 读权限）
+#   irm -Headers @{Authorization="Bearer $env:HS_GITHUB_TOKEN"} `
+#     https://raw.githubusercontent.com/Richardszwz/hengshu-platfrom/main/scripts/install.ps1 | iex
 #
 # 可选项（环境变量，设置后再跑）：
 #   $env:HS_DIR="D:\hengshu"     安装目录（默认 ~\hengshu）
@@ -15,7 +17,9 @@ $ErrorActionPreference = "Stop"
 
 $Version = if ($env:HS_VERSION) { $env:HS_VERSION } else { "v1.3.0" }
 $Repo = "Richardszwz/hengshu-platfrom"
+$Api = "https://api.github.com/repos/$Repo"
 $BaseUrl = "https://github.com/$Repo/releases/download/$Version"
+$Token = $env:HS_GITHUB_TOKEN
 $Dir = if ($env:HS_DIR) { $env:HS_DIR } else { Join-Path $env:USERPROFILE "hengshu" }
 $WithImage = ($env:HS_WITH_IMAGE_SERVER -eq "1")
 $RedisImage = if ($env:REDIS_IMAGE) { $env:REDIS_IMAGE } else { "docker.m.daocloud.io/library/redis:7" }
@@ -45,19 +49,56 @@ if ($env:PROCESSOR_ARCHITECTURE -match "ARM64") { $arch = "aarch64" }
 
 New-Item -ItemType Directory -Force -Path "$Dir\dist","$Dir\data\redis","$Dir\data\console","$Dir\data\router" | Out-Null
 
-# ---------- 下载（curl.exe 续传；大小一致跳过） ----------
+# ---------- Release 清单（私有库带 token）+ manifest（sha256 事实源） ----------
+$AssetsJson = Join-Path "$Dir\dist" ".assets-$Version.json"
+$Headers = @{}
+if ($Token) {
+    $Headers = @{ Authorization = "Bearer $Token"; "User-Agent" = "hs-install" }
+    curl.exe -fsSL -H "Authorization: Bearer $Token" -H "User-Agent: hs-install" "$Api/releases/tags/$Version" -o $AssetsJson
+    if ($LASTEXITCODE -ne 0) { Die "release 资产清单获取失败（检查 HS_GITHUB_TOKEN 权限：需 repo 读）" }
+}
+
+function Get-AssetId($name) {
+    $m = [regex]::Match((Get-Content $AssetsJson -Raw), '"id":(\d+),"node_id":"[^"]*","name":"' + [regex]::Escape($name) + '"')
+    if ($m.Success) { return $m.Groups[1].Value } else { return $null }
+}
+
+# manifest 下载（sha256+size 清单）
+$Manifest = Join-Path "$Dir\dist" "manifest-$Version.txt"
+if ($Token) {
+    $mid = Get-AssetId "manifest-$Version.txt"
+    if (-not $mid) { Die "release 缺 manifest-$Version.txt" }
+    curl.exe -fsSL -H "Authorization: Bearer $Token" -H "Accept: application/octet-stream" -o $Manifest "$Api/releases/assets/$mid"
+    if ($LASTEXITCODE -ne 0) { Die "manifest 下载失败" }
+} else {
+    curl.exe -fsSL -o $Manifest "$BaseUrl/manifest-$Version.txt"
+    if ($LASTEXITCODE -ne 0) { Die "manifest 下载失败" }
+}
+$ManifestMap = @{}
+Get-Content $Manifest | ForEach-Object {
+    $p = $_ -split '\s+'
+    if ($p.Count -ge 3) { $ManifestMap[$p[2]] = @{ sha = $p[0]; size = [int64]$p[1] } }
+}
+
+function Test-Sha($path, $name) {
+    if (-not $ManifestMap.ContainsKey($name)) { return $true }   # 清单未收录则跳过
+    ((Get-FileHash $path -Algorithm SHA256).Hash.ToLower()) -eq $ManifestMap[$name].sha
+}
+
+# ---------- 下载（curl.exe 续传；sha256 匹配跳过） ----------
 function Get-Tar($f) {
     $dst = Join-Path "$Dir\dist" $f
-    if (Test-Path $dst) {
-        try {
-            $head = curl.exe -fsSIL "$BaseUrl/$f" | Select-String -Pattern "content-length"
-            $remote = [int64]($head.ToString().Split()[-1].Trim())
-            if ((Get-Item $dst).Length -eq $remote) { Log "跳过（已存在）: $f"; return }
-        } catch { }
-    }
+    if ((Test-Path $dst) -and (Test-Sha $dst $f)) { Log "跳过（sha256 匹配）: $f"; return }
     Log "下载 $f"
-    curl.exe -fSL --retry 3 -C - -o $dst "$BaseUrl/$f"
-    if ($LASTEXITCODE -ne 0) { Die "下载失败: $f（检查网络/GitHub 可达性）" }
+    if ($Token) {
+        $aid = Get-AssetId $f
+        if (-not $aid) { Die "release 里没有资产: $f" }
+        curl.exe -fSL --retry 3 -C - -H "Authorization: Bearer $Token" -H "Accept: application/octet-stream" -o $dst "$Api/releases/assets/$aid"
+    } else {
+        curl.exe -fSL --retry 3 -C - -o $dst "$BaseUrl/$f"
+    }
+    if ($LASTEXITCODE -ne 0) { Die "下载失败: $f（私有库需 HS_GITHUB_TOKEN）" }
+    if (-not (Test-Sha $dst $f)) { Remove-Item $dst -Force; Die "sha256 校验失败: $f（已删除，重跑会重下）" }
 }
 
 foreach ($c in @("console","router","hse","agent")) { Get-Tar "$c-$arch.tar" }
@@ -67,16 +108,19 @@ Get-Tar "agent-$other.tar"   # 另一架构 agent 入镜像库（推异构节点
 if ($WithImage) {
     foreach ($a in @("x86_64","aarch64")) {
         $t = "image-server-$a.tar"
-        $rel = curl.exe -fsSL "https://api.github.com/repos/$Repo/releases/tags/$Version" | ConvertFrom-Json
-        $parts = @($rel.assets | Where-Object { $_.name -like "$t.part-*" })
+        # 分卷判定：manifest 里找 part 条目（token/公开都走本地清单，不再打 API）
+        $parts = @($ManifestMap.Keys | Where-Object { $_ -like "$t.part-*" } | Sort-Object)
         if ($parts.Count -gt 0) {
             Log "下载 $t（$($parts.Count) 个分卷）"
-            foreach ($p in ($parts | Sort-Object name)) { Get-Tar $p.name }
+            foreach ($p in $parts) { Get-Tar $p }
             Log "拼装 $t"
-            $srcs = ($parts | Sort-Object name | ForEach-Object { Join-Path "$Dir\dist" $_.name })
             $out = [System.IO.File]::Create((Join-Path "$Dir\dist" $t))
-            try { foreach ($s in $srcs) { $b = [System.IO.File]::OpenRead($s); try { $b.CopyTo($out) } finally { $b.Close() } } }
+            try { foreach ($s in $parts) { $b = [System.IO.File]::OpenRead((Join-Path "$Dir\dist" $s)); try { $b.CopyTo($out) } finally { $b.Close() } } }
             finally { $out.Close() }
+            if (-not (Test-Sha (Join-Path "$Dir\dist" $t) $t)) {
+                Remove-Item (Join-Path "$Dir\dist" $t) -Force; Die "$t 拼装后 sha256 不符（已删除，重跑重下）"
+            }
+            Log "$t 拼装校验通过"
         } else { Get-Tar $t }
     }
 }

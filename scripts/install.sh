@@ -2,7 +2,9 @@
 # 衡枢 HENGSHU 一键安装（Linux x86_64 / aarch64）
 #
 # 一键安装（GitHub 拉取）：
-#   curl -fsSL https://raw.githubusercontent.com/Richardszwz/hengshu-platfrom/main/scripts/install.sh | bash
+#   export HS_GITHUB_TOKEN=ghp_xxx   # 仓库为 private，必须（PAT 需 repo 读权限）
+#   curl -fsSL -H "Authorization: Bearer $HS_GITHUB_TOKEN" \
+#     https://raw.githubusercontent.com/Richardszwz/hengshu-platfrom/main/scripts/install.sh | bash
 #
 # 选项：
 #   --dir PATH              安装目录（默认 ~/hengshu；数据/配置/镜像库都在里面）
@@ -16,7 +18,9 @@ set -euo pipefail
 
 VERSION="${HS_VERSION:-v1.3.0}"
 REPO="Richardszwz/hengshu-platfrom"
+API="https://api.github.com/repos/${REPO}"
 BASE_URL="https://github.com/${REPO}/releases/download/${VERSION}"
+TOKEN="${HS_GITHUB_TOKEN:-}"
 DIR="${HS_DIR:-$HOME/hengshu}"
 ARCH=""
 WITH_IMAGE=0
@@ -79,19 +83,62 @@ done
 
 mkdir -p "$DIR/dist" "$DIR/data/redis" "$DIR/data/console" "$DIR/data/router"
 
-# ---------- 下载 tar（断点续传；已存在且大小匹配则跳过） ----------
+# ---------- Release 资产清单（私有库带 token；公开库可省） ----------
+ASSETS_JSON="$DIR/dist/.assets-$VERSION.json"
+if [ -n "$TOKEN" ]; then
+  curl -fsSL -H "Authorization: Bearer $TOKEN" -H "User-Agent: hs-install" \
+    "$API/releases/tags/$VERSION" > "$ASSETS_JSON" \
+    || die "release 资产清单获取失败（检查 HS_GITHUB_TOKEN 权限：需 repo 读）"
+fi
+
+# 资产名 → id（紧凑 JSON 里 id/node_id/name 相邻，单正则可靠）
+asset_id() {
+  grep -oE "\"id\":[0-9]+,\"node_id\":\"[^\"]*\",\"name\":\"$1\"" "$ASSETS_JSON" \
+    | grep -oE '^"id":[0-9]+' | grep -oE '[0-9]+' | head -1
+}
+
+# ---------- 完整性清单（manifest：sha256+size，校验的唯一事实源） ----------
+MANIFEST="$DIR/dist/manifest-$VERSION.txt"
+fetch_manifest() {
+  if [ -n "$TOKEN" ]; then
+    local mid; mid=$(asset_id "manifest-$VERSION.txt")
+    [ -n "$mid" ] || die "release 缺 manifest-$VERSION.txt"
+    curl -fsSL -H "Authorization: Bearer $TOKEN" -H "Accept: application/octet-stream" \
+      -o "$MANIFEST" "$API/releases/assets/$mid" || die "manifest 下载失败"
+  else
+    curl -fsSL -o "$MANIFEST" "$BASE_URL/manifest-$VERSION.txt" || die "manifest 下载失败"
+  fi
+}
+fetch_manifest
+
+mf_size() { awk -v f="$1" '$3==f {print $2}' "$MANIFEST"; }
+mf_sha()  { awk -v f="$1" '$3==f {print $1}' "$MANIFEST"; }
+
+verify_sha() {  # verify_sha <path> <name>
+  local expect; expect=$(mf_sha "$2")
+  [ -n "$expect" ] || return 0                      # 清单没收录就跳过校验
+  [ "$(sha256sum "$1" | awk '{print $1}')" = "$expect" ]
+}
+
+# ---------- 下载 tar（断点续传；已存在且 sha256 匹配则跳过） ----------
 dl() {  # dl <file>
-  local f="$1" tmp="$DIR/dist/$1"
-  if [ -f "$tmp" ]; then
-    local remote_size
-    remote_size=$(curl -fsSIL "$BASE_URL/$f" 2>/dev/null | grep -i content-length | tail -1 | tr -d '\r' | awk '{print $2}')
-    if [ -n "$remote_size" ] && [ "$(stat -c %s "$tmp" 2>/dev/null || echo 0)" = "$remote_size" ]; then
-      log "跳过（已存在且大小一致）: $f"
-      return 0
-    fi
+  local f="$1" tmp="$DIR/dist/$f"
+  if [ -f "$tmp" ] && verify_sha "$tmp" "$f"; then
+    log "跳过（已存在且 sha256 匹配）: $f"
+    return 0
   fi
   log "下载 $f"
-  curl -fSL --retry 3 -C - -o "$tmp" "$BASE_URL/$f" || die "下载失败: $f（检查网络/GitHub 可达性）"
+  if [ -n "$TOKEN" ]; then
+    # 私有库：资产 API + octet-stream
+    local aid; aid=$(asset_id "$f")
+    [ -n "$aid" ] || die "release 里没有资产: $f"
+    curl -fSL --retry 3 -C - -H "Authorization: Bearer $TOKEN" -H "Accept: application/octet-stream" \
+      -o "$tmp" "$API/releases/assets/$aid" || die "下载失败: $f"
+  else
+    # 公开库：直链
+    curl -fSL --retry 3 -C - -o "$tmp" "$BASE_URL/$f" || die "下载失败: $f（私有库需 HS_GITHUB_TOKEN）"
+  fi
+  verify_sha "$tmp" "$f" || { rm -f "$tmp"; die "sha256 校验失败: $f（已删除，重跑会重下）"; }
 }
 
 if [ "$IMG_ONLY" = 0 ]; then
@@ -106,9 +153,13 @@ if [ "$WITH_IMAGE" = 1 ] || [ "$IMG_ONLY" = 1 ]; then
   # image-server 超 GitHub 单资产 2GB 上限 → 分卷发布，下载后 cat 拼装
   for a in x86_64 aarch64; do
     t="image-server-$a.tar"
-    parts=$(curl -fsSL "https://api.github.com/repos/$REPO/releases/tags/$VERSION" 2>/dev/null \
-            | grep -o "\"name\": \"$t\.part-[a-z]*\"" | wc -l || true)
-    if [ "$parts" -gt 0 ] 2>/dev/null; then
+    if [ -n "$TOKEN" ]; then
+      parts=$(grep -oE "\"name\":\"$t\.part-[a-z]+\"" "$ASSETS_JSON" | wc -l)
+    else
+      parts=$(curl -fsSL "https://api.github.com/repos/$REPO/releases/tags/$VERSION" 2>/dev/null \
+              | grep -oE "\"name\":\"$t\.part-[a-z]+\"" | wc -l)
+    fi
+    if [ "${parts:-0}" -gt 0 ] 2>/dev/null; then
       log "下载 $t（$parts 个分卷）"
       i=0
       for suffix in aa ab ac ad ae af ag ah; do
@@ -117,7 +168,10 @@ if [ "$WITH_IMAGE" = 1 ] || [ "$IMG_ONLY" = 1 ]; then
       done
       log "拼装 $t"
       cat "$DIR/dist/$t".part-* > "$DIR/dist/$t"
-    elif [ "$WITH_IMAGE" = 1 ] || [ "$IMG_ONLY" = 1 ]; then
+      # 拼装完整包校验（清单里收录的是整包 sha256）
+      verify_sha "$DIR/dist/$t" "$t" || { rm -f "$DIR/dist/$t"; die "$t 拼装后 sha256 不符（已删除，重跑重下）"; }
+      log "$t 拼装校验通过"
+    else
       # 兼容未分卷（小体积直接发布的情况）
       dl "$t"
     fi

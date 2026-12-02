@@ -80,16 +80,21 @@
 **Linux**（x86_64 / aarch64 自动探测）：
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Richardszwz/hengshu-platfrom/main/scripts/install.sh | bash
+# 仓库为 private，需 PAT（repo 读权限）
+export HS_GITHUB_TOKEN=ghp_xxx
+curl -fsSL -H "Authorization: Bearer $HS_GITHUB_TOKEN" \
+  https://raw.githubusercontent.com/Richardszwz/hengshu-platfrom/main/scripts/install.sh | bash
 ```
 
 **Windows**（PowerShell，需 Docker Desktop）：
 
 ```powershell
-irm https://raw.githubusercontent.com/Richardszwz/hengshu-platfrom/main/scripts/install.ps1 | iex
+$env:HS_GITHUB_TOKEN="ghp_xxx"
+irm -Headers @{Authorization="Bearer $env:HS_GITHUB_TOKEN"} `
+  https://raw.githubusercontent.com/Richardszwz/hengshu-platfrom/main/scripts/install.ps1 | iex
 ```
 
-安装器行为：从 GitHub Release 拉取本架构交付 tar（console/router/hse + agent 双架构）→ docker load → 启动 redis（AOF 持久化）+ console + router + hse → 健康验收。**零提问**：admin 密码 / Router API Key / SECRET_KEY / HENGSHU_CRED_KEY 全部自动生成，打印一次并落盘 `<安装目录>/.env`（仅属主可读，立即备份）。装完打开 `http://<IP>:8080` 登录，License 激活、节点纳管、路由规则、语义引擎、模型库等全部在网页自主配置。
+安装器行为：从 GitHub Release 拉取本架构交付 tar（console/router/hse + agent 双架构；**sha256 逐包校验**，断点续传，重跑幂等跳过）→ docker load → 启动 redis（AOF 持久化）+ console + router + hse → 健康验收。**零提问**：admin 密码 / Router API Key / SECRET_KEY / HENGSHU_CRED_KEY 全部自动生成，打印一次并落盘 `<安装目录>/.env`（仅属主可读，立即备份）。装完打开 `http://<IP>:8080` 登录，License 激活、节点纳管、路由规则、语义引擎、模型库等全部在网页自主配置。
 
 | 选项 | 说明 |
 |---|---|
