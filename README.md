@@ -39,18 +39,13 @@
 **Linux**（x86_64 / aarch64，自动探测）：
 
 ```bash
-# 仓库为 private，需 PAT（repo 读权限）
-export HS_GITHUB_TOKEN=ghp_xxx
-curl -fsSL -H "Authorization: Bearer $HS_GITHUB_TOKEN" \
-  https://raw.githubusercontent.com/Richardszwz/hengshu-platfrom/main/scripts/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/Richardszwz/hengshu-platfrom/main/scripts/install.sh | bash
 ```
 
 **Windows**（PowerShell，需 Docker Desktop）：
 
 ```powershell
-$env:HS_GITHUB_TOKEN="ghp_xxx"
-irm -Headers @{Authorization="Bearer $env:HS_GITHUB_TOKEN"} `
-  https://raw.githubusercontent.com/Richardszwz/hengshu-platfrom/main/scripts/install.ps1 | iex
+irm https://raw.githubusercontent.com/Richardszwz/hengshu-platfrom/main/scripts/install.ps1 | iex
 ```
 
 零提问安装：自动从 GitHub Release 拉取本架构交付 tar（**sha256 逐包校验**，断点续传，重跑幂等跳过）→ docker load → 起 redis（AOF 持久化）+ console :8080 + router :9000 + hse :9100 → 健康验收。admin 密码 / API Key / 主密钥全部**自动生成并打印**，同时落盘 `~/hengshu/.env`（仅属主可读）。License 激活、节点纳管、路由规则、语义引擎、模型库等全部安装后打开网页自主配置。

@@ -1,9 +1,7 @@
 ﻿# 衡枢 HENGSHU 一键安装（Windows 10/11，需 Docker Desktop）
 #
 # 一键安装（PowerShell，GitHub 拉取）：
-#   $env:HS_GITHUB_TOKEN="ghp_xxx"   # 仓库为 private，必须（PAT 需 repo 读权限）
-#   irm -Headers @{Authorization="Bearer $env:HS_GITHUB_TOKEN"} `
-#     https://raw.githubusercontent.com/Richardszwz/hengshu-platfrom/main/scripts/install.ps1 | iex
+#   irm https://raw.githubusercontent.com/Richardszwz/hengshu-platfrom/main/scripts/install.ps1 | iex
 #
 # 可选项（环境变量，设置后再跑）：
 #   $env:HS_DIR="D:\hengshu"     安装目录（默认 ~\hengshu）
@@ -12,14 +10,14 @@
 #   $env:HS_WITH_IMAGE_SERVER="1" 同时拉取图像服务镜像 tar（约 13GB，跑图像生成才需要）
 #
 # 设计理念：安装零提问——密钥/密码自动生成并打印；License、语义引擎、规则、
-# 租户、模型库等全部在安装完成后打开网页自行配置（系统设置页）。
+# 租户、模型库等全部在安装完成后打开网页自主配置（系统设置页）。
 $ErrorActionPreference = "Stop"
 
 $Version = if ($env:HS_VERSION) { $env:HS_VERSION } else { "v1.3.0" }
 $Repo = "Richardszwz/hengshu-platfrom"
 $Api = "https://api.github.com/repos/$Repo"
 $BaseUrl = "https://github.com/$Repo/releases/download/$Version"
-$Token = $env:HS_GITHUB_TOKEN
+$Token = $env:HS_GITHUB_TOKEN   # 仓库已公开——无需 token；留接口供回退私有场景
 $Dir = if ($env:HS_DIR) { $env:HS_DIR } else { Join-Path $env:USERPROFILE "hengshu" }
 $WithImage = ($env:HS_WITH_IMAGE_SERVER -eq "1")
 $RedisImage = if ($env:REDIS_IMAGE) { $env:REDIS_IMAGE } else { "docker.m.daocloud.io/library/redis:7" }

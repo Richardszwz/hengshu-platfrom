@@ -2,9 +2,7 @@
 # 衡枢 HENGSHU 一键安装（Linux x86_64 / aarch64）
 #
 # 一键安装（GitHub 拉取）：
-#   export HS_GITHUB_TOKEN=ghp_xxx   # 仓库为 private，必须（PAT 需 repo 读权限）
-#   curl -fsSL -H "Authorization: Bearer $HS_GITHUB_TOKEN" \
-#     https://raw.githubusercontent.com/Richardszwz/hengshu-platfrom/main/scripts/install.sh | bash
+#   curl -fsSL https://raw.githubusercontent.com/Richardszwz/hengshu-platfrom/main/scripts/install.sh | bash
 #
 # 选项：
 #   --dir PATH              安装目录（默认 ~/hengshu；数据/配置/镜像库都在里面）
@@ -20,7 +18,7 @@ VERSION="${HS_VERSION:-v1.3.0}"
 REPO="Richardszwz/hengshu-platfrom"
 API="https://api.github.com/repos/${REPO}"
 BASE_URL="https://github.com/${REPO}/releases/download/${VERSION}"
-TOKEN="${HS_GITHUB_TOKEN:-}"
+TOKEN="${HS_GITHUB_TOKEN:-}"   # 仓库已公开——无需 token；留接口供回退私有场景
 DIR="${HS_DIR:-$HOME/hengshu}"
 ARCH=""
 WITH_IMAGE=0
