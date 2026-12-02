@@ -18,9 +18,13 @@ echo "==> 获取/创建 release $TAG"
 # 探测不带 -f：404（release 不存在）是正常分支，不能让它触发 set -e
 RID=$(curl -sSL -H "$AUTH" "$API/releases/tags/$TAG" 2>/dev/null | grep -o '"id": *[0-9]*' | head -1 | awk '{print $2}')
 if [ -z "$RID" ]; then
-  RID=$(curl -fsSL -X POST -H "$AUTH" -H "Content-Type: application/json" \
-        -d "{\"tag_name\":\"$TAG\",\"name\":\"衡枢 HENGSHU $TAG\",\"body\":\"气隙交付 tar 包（双架构）。一键安装见 scripts/install.sh / install.ps1\",\"draft\":false,\"prerelease\":false}" \
+  # 中文 body 走文件（git-bash curl 直接传中文会变 GBK → GitHub 400）
+  BODY=$(mktemp)
+  printf '{"tag_name":"%s","name":"衡枢 HENGSHU %s","body":"气隙交付 tar 包（双架构）。一键安装见 scripts/install.sh / install.ps1","draft":false,"prerelease":false}' "$TAG" "$TAG" > "$BODY"
+  RID=$(curl -fsSL -X POST -H "$AUTH" -H "Content-Type: application/json; charset=utf-8" \
+        --data-binary @"$BODY" \
         "$API/releases" | grep -o '"id": *[0-9]*' | head -1 | awk '{print $2}')
+  rm -f "$BODY"
 fi
 [ -n "$RID" ] || { echo "× release 创建失败"; exit 1; }
 echo "release id: $RID"
