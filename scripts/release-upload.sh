@@ -44,7 +44,7 @@ upload() {  # upload <local_path> <asset_name>
     echo "   重传（大小不符）: $name"
     curl -fsSL -X DELETE -H "$AUTH" "$API/releases/assets/$rid" >/dev/null
   fi
-  echo "   上传 $name（$(echo "scale=1;$size/1048576" | bc)MB）…"
+  echo "   上传 $name（$(awk "BEGIN{printf \"%.1f\", $size/1048576}")MB）…"
   curl -fsSL --retry 3 -X POST -H "$AUTH" -H "Content-Type: application/octet-stream" \
        --data-binary @"$path" "$UPLOAD/releases/$RID/assets?name=$name" | grep -o '"state": "[^"]*"' | head -1 || true
 }
