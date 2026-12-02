@@ -117,7 +117,8 @@ mf_sha()  { awk -v f="$1" '$3==f {print $1}' "$MANIFEST"; }
 verify_sha() {  # verify_sha <path> <name>
   local expect; expect=$(mf_sha "$2")
   [ -n "$expect" ] || return 0                      # 清单没收录就跳过校验
-  [ "$(sha256sum "$1" | awk '{print $1}')" = "$expect" ]
+  # GNU sha256sum 对含反斜杠的文件名会在哈希前加 \ 转义前缀——剥掉（git-bash 路径实测坑）
+  [ "$(sha256sum "$1" | awk '{print $1}' | sed 's/^\\//')" = "$expect" ]
 }
 
 # ---------- 下载 tar（断点续传；已存在且 sha256 匹配则跳过） ----------

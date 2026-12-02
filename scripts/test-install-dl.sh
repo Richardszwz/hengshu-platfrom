@@ -28,13 +28,13 @@ mf_sha() { awk -v f="$1" '$3==f {print $1}' "$MANIFEST"; }
 verify_sha() {
   local expect; expect=$(mf_sha "$2")
   [ -n "$expect" ] || return 0
-  [ "$(sha256sum "$1" | awk '{print $1}')" = "$expect" ]
+  [ "$(sha256sum "$1" | awk '{print $1}' | sed 's/^\\//')" = "$expect" ]
 }
 
 f="router-aarch64.tar"
 aid=$(asset_id "$f")
 echo "下载 $f (asset $aid)"
-curl -fSL --retry 2 -H "Authorization: Bearer $TOKEN" -H "Accept: application/octet-stream" \
+curl -fSL --retry 2 -C - -H "Authorization: Bearer $TOKEN" -H "Accept: application/octet-stream" \
   -o "$DIR/dist/$f" "$API/releases/assets/$aid"
 if verify_sha "$DIR/dist/$f" "$f"; then echo "✓ sha256 校验通过"; else echo "× 校验失败"; exit 1; fi
 if [ -f "$DIR/dist/$f" ] && verify_sha "$DIR/dist/$f" "$f"; then echo "✓ 幂等跳过逻辑通过"; fi
