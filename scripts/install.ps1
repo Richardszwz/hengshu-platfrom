@@ -47,6 +47,11 @@ if ($env:PROCESSOR_ARCHITECTURE -match "ARM64") { $arch = "aarch64" }
 
 New-Item -ItemType Directory -Force -Path "$Dir\dist","$Dir\data\redis","$Dir\data\console","$Dir\data\router" | Out-Null
 
+# ---------- 日志落盘（终端+文件双写） ----------
+Start-Transcript -Path "$Dir\install.log" -Append | Out-Null
+Log "衡枢 HENGSHU $Version 安装开始（目录: $Dir；日志: $Dir\install.log）"
+Log "[1/6] 架构: $arch"
+
 # ---------- Release 清单（私有库带 token）+ manifest（sha256 事实源） ----------
 $AssetsJson = Join-Path "$Dir\dist" ".assets-$Version.json"
 $Headers = @{}
@@ -199,6 +204,7 @@ foreach ($i in 1..30) {
     } catch { }
 }
 if (-not $ready) { Die "服务未就绪——docker logs hengshu-console / hengshu-router / hengshu-hse 看原因" }
+Log "[6/6] 健康验收通过"
 
 # ---------- .env + 总结 ----------
 @"

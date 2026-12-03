@@ -26,9 +26,9 @@ IMG_ONLY=0
 # redis 镜像默认走 daocloud 镜像站（docker.io 常被墙）；可用 REDIS_IMAGE 覆盖
 REDIS_IMAGE="${REDIS_IMAGE:-docker.m.daocloud.io/library/redis:7}"
 
-log()  { printf '\033[36m==>\033[0m %s\n' "$*"; }
-warn() { printf '\033[33m[!]\033[0m %s\n' "$*"; }
-die()  { printf '\033[31m[×]\033[0m %s\n' "$*" >&2; exit 1; }
+log()  { printf '[%s] \033[36m==>\033[0m %s\n' "$(date +%H:%M:%S)" "$*"; }
+warn() { printf '[%s] \033[33m[!]\033[0m %s\n' "$(date +%H:%M:%S)" "$*"; }
+die()  { printf '[%s] \033[31m[×]\033[0m %s\n' "$(date +%H:%M:%S)" "$*" >&2; exit 1; }
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -41,6 +41,14 @@ while [ $# -gt 0 ]; do
   esac
 done
 
+# ---------- 日志落盘（终端+文件双写；安装全程可追溯） ----------
+mkdir -p "$DIR/dist"
+LOG_FILE="$DIR/install.log"
+exec > >(tee -a "$LOG_FILE") 2>&1
+echo ""
+echo "===== 衡枢 HENGSHU $VERSION 安装开始 $(date '+%F %T') ====="
+echo "安装目录: $DIR ｜ 日志: $LOG_FILE"
+
 # ---------- 架构探测 ----------
 if [ -z "$ARCH" ]; then
   case "$(uname -m)" in
@@ -50,6 +58,7 @@ if [ -z "$ARCH" ]; then
   esac
 fi
 [ "$ARCH" = "x86_64" ] || [ "$ARCH" = "aarch64" ] || die "--arch 只接受 x86_64/aarch64"
+log "[1/6] 架构: $ARCH"
 
 # ---------- docker ----------
 DOCKER=""
@@ -59,8 +68,10 @@ elif command -v docker >/dev/null 2>&1 && sudo -n docker info >/dev/null 2>&1; t
   DOCKER="sudo -n docker"
 elif ! command -v docker >/dev/null 2>&1; then
   warn "未检测到 docker，尝试自动安装（get.docker.com）…"
-  curl -fsSL https://get.docker.com | sudo sh || die "docker 自动安装失败——请手动安装 docker 后重跑"
-  sudo systemctl enable --now docker || true
+  curl -fsSL https://get.docker.com -o get-docker.sh || die "get.docker.com 不可达——请手动安装 docker 后重跑"
+  sudo sh get-docker.sh </dev/null || die "docker 自动安装失败——请手动安装 docker 后重跑"
+  rm -f get-docker.sh
+  sudo systemctl enable --now docker </dev/null || true
   sudo usermod -aG docker "$USER" 2>/dev/null || true
   if docker info >/dev/null 2>&1; then DOCKER="docker"
   elif sudo -n docker info >/dev/null 2>&1; then DOCKER="sudo -n docker"
@@ -68,6 +79,7 @@ elif ! command -v docker >/dev/null 2>&1; then
 else
   die "docker 存在但守护进程不可用——请先启动 docker（systemctl start docker / Docker Desktop）"
 fi
+log "[2/6] docker 可用（$DOCKER）"
 
 # ---------- 端口预检 ----------
 for p in 6379 8080 9000 9100; do
@@ -108,6 +120,7 @@ fetch_manifest() {
   fi
 }
 fetch_manifest
+log "[3/6] 完整性清单 OK（$(grep -c '  ' "$MANIFEST") 个文件）"
 
 mf_size() { awk -v f="$1" '$3==f {print $2}' "$MANIFEST"; }
 mf_sha()  { awk -v f="$1" '$3==f {print $1}' "$MANIFEST"; }
@@ -128,21 +141,26 @@ dl() {  # dl <file>
     log "跳过（已存在且 sha256 匹配）: $f"
     return 0
   fi
-  log "下载 $f"
+  local sz; sz=$(mf_size "$f")
+  local szmb="?"
+  [ -n "$sz" ] && szmb="$(awk "BEGIN{printf \"%.1f\", $sz/1048576}")MB"
+  log "[4/6] 下载 $f（$szmb）…"
   local part="$tmp.download"
   rm -f "$part"
+  local t0=$SECONDS
   if [ -n "$TOKEN" ]; then
     # 私有库：资产 API + octet-stream
     local aid; aid=$(asset_id "$f")
     [ -n "$aid" ] || die "release 里没有资产: $f"
-    curl -fSL --retry 3 -H "Authorization: Bearer $TOKEN" -H "Accept: application/octet-stream" \
-      -o "$part" "$API/releases/assets/$aid" || die "下载失败: $f"
+    curl -fSL --retry 3 --progress-bar -H "Authorization: Bearer $TOKEN" -H "Accept: application/octet-stream" \
+      -o "$part" "$API/releases/assets/$aid" </dev/null || die "下载失败: $f"
   else
     # 公开库：直链
-    curl -fSL --retry 3 -o "$part" "$BASE_URL/$f" || die "下载失败: $f（私有库需 HS_GITHUB_TOKEN）"
+    curl -fSL --retry 3 --progress-bar -o "$part" "$BASE_URL/$f" </dev/null || die "下载失败: $f（私有库需 HS_GITHUB_TOKEN）"
   fi
   if verify_sha "$part" "$f"; then
     mv "$part" "$tmp"
+    log "    ✓ $f（用时 $((SECONDS-t0))s，sha256 校验通过）"
   else
     rm -f "$part"; die "sha256 校验失败: $f（已删除，重跑会重下）"
   fi
@@ -174,7 +192,8 @@ if [ "$WITH_IMAGE" = 1 ] || [ "$IMG_ONLY" = 1 ]; then
         dl "$t.part-$suffix"; i=$((i+1))
       done
       log "拼装 $t"
-      cat "$DIR/dist/$t".part-* > "$DIR/dist/$t"
+      cat "$DIR/dist/$t".part-* > "$DIR/dist/$t" \
+      && rm -f "$DIR/dist/$t".part-*
       # 拼装完整包校验（清单里收录的是整包 sha256）
       verify_sha "$DIR/dist/$t" "$t" || { rm -f "$DIR/dist/$t"; die "$t 拼装后 sha256 不符（已删除，重跑重下）"; }
       log "$t 拼装校验通过"
@@ -211,15 +230,17 @@ HASH=$($DOCKER run --rm --entrypoint python hengshu/console:latest -c \
 [ -n "$HASH" ] || die "哈希生成失败"
 
 # ---------- 起服务（幂等：先清旧容器） ----------
+log "[5/6] 启动服务…"
 for n in hengshu-redis hengshu-console hengshu-router hengshu-hse; do
-  $DOCKER rm -f "$n" >/dev/null 2>&1 || true
+  $DOCKER rm -f "$n" >/dev/null 2>&1 </dev/null || true
 done
 
-log "启动 redis（AOF 持久化）"
+log "    redis（AOF 持久化；首次会拉镜像 $REDIS_IMAGE，拉取期间静默属正常）"
+$DOCKER pull "$REDIS_IMAGE" </dev/null | tail -1 || die "redis 镜像拉取失败（网络不通可 REDIS_IMAGE=<可用镜像源> 后重跑）"
 $DOCKER run -d --name hengshu-redis --restart unless-stopped -p 6379:6379 \
-  -v "$DIR/data/redis:/data" "$REDIS_IMAGE" --appendonly yes --appendfsync everysec >/dev/null
+  -v "$DIR/data/redis:/data" "$REDIS_IMAGE" --appendonly yes --appendfsync everysec </dev/null >/dev/null
 
-log "启动 console :8080"
+log "    console :8080"
 $DOCKER run -d --name hengshu-console --restart unless-stopped -p 8080:8080 \
   -e REDIS_URL="redis://$LAN_IP:6379/0" \
   -e REDIS_ADVERTISE="redis://$LAN_IP:6379/0" \
@@ -228,34 +249,36 @@ $DOCKER run -d --name hengshu-console --restart unless-stopped -p 8080:8080 \
   -e HENGSHU_CRED_KEY="$CRED_KEY" \
   -e INSTALL_TAR_DIR=/dist -e DATA_DIR=/data -e TERM_RECORD_DIR=/data/recordings \
   -v "$DIR/data/console:/data" -v "$DIR/dist:/dist" \
-  hengshu/console:latest >/dev/null
+  hengshu/console:latest </dev/null >/dev/null
 
-log "启动 router :9000"
+log "    router :9000"
 $DOCKER run -d --name hengshu-router --restart unless-stopped -p 9000:9000 \
   -e REDIS_URL="redis://$LAN_IP:6379/0" \
   -e HSE_URL="http://$LAN_IP:9100" \
   -e ROUTER_API_KEY="$ROUTER_KEY" \
   -e DATA_DIR=/opt/router/.data \
   -v "$DIR/data/router:/opt/router/.data" \
-  hengshu/router:latest >/dev/null
+  hengshu/router:latest </dev/null >/dev/null
 
-log "启动 hse :9100"
+log "    hse :9100"
 $DOCKER run -d --name hengshu-hse --restart unless-stopped -p 9100:9100 \
   -e REDIS_URL="redis://$LAN_IP:6379/0" \
-  hengshu/hse:latest >/dev/null
+  hengshu/hse:latest </dev/null >/dev/null
 
 # ---------- 健康验收 ----------
-log "等待服务就绪…"
+log "[6/6] 等待服务就绪（最多 60s，每个点=一次重试）…"
 ok=1
 for i in $(seq 1 30); do
+  printf '.'
   sleep 2
-  c=$(curl -fsS --max-time 3 http://127.0.0.1:8080/api/healthz 2>/dev/null || true)
-  r=$(curl -fsS --max-time 3 http://127.0.0.1:9000/healthz 2>/dev/null || true)
-  h=$(curl -fsS --max-time 3 http://127.0.0.1:9100/healthz 2>/dev/null || true)
+  c=$(curl -fsS --max-time 3 http://127.0.0.1:8080/api/healthz 2>/dev/null </dev/null || true)
+  r=$(curl -fsS --max-time 3 http://127.0.0.1:9000/healthz 2>/dev/null </dev/null || true)
+  h=$(curl -fsS --max-time 3 http://127.0.0.1:9100/healthz 2>/dev/null </dev/null || true)
   if printf '%s' "$c$r$h" | grep -q '"ok": *true' && [ -n "$c" ] && [ -n "$r" ] && [ -n "$h" ]; then
     ok=0; break
   fi
 done
+echo ""
 [ "$ok" = 0 ] || die "服务未就绪——docker logs hengshu-console / hengshu-router / hengshu-hse 看原因"
 
 # ---------- 落盘 .env + 总结 ----------
@@ -279,6 +302,7 @@ cat <<EOF
 │  密码:     $ADMIN_PW                                          
 │  API Key:  $ROUTER_KEY                                        
 │  凭证备份: $DIR/.env（仅 root/属主可读）                      
+│  安装日志: $DIR/install.log                                   
 └──────────────────────────────────────────────────────────────┘
 
 接下来打开网页自主配置：
