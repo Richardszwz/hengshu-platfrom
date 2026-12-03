@@ -18,6 +18,8 @@ $Repo = "Richardszwz/hengshu-platfrom"
 $Api = "https://api.github.com/repos/$Repo"
 $BaseUrl = "https://github.com/$Repo/releases/download/$Version"
 $Token = $env:HS_GITHUB_TOKEN   # 仓库已公开——无需 token；留接口供回退私有场景
+$Mirror = $env:HS_MIRROR        # GitHub 镜像站前缀（资产 CDN 被拦时，如 https://gh-proxy.com/）
+function Mirror-Url($u) { if ($Mirror) { return "$Mirror$u" } else { return $u } }
 $Dir = if ($env:HS_DIR) { $env:HS_DIR } else { Join-Path $env:USERPROFILE "hengshu" }
 $WithImage = ($env:HS_WITH_IMAGE_SERVER -eq "1")
 $RedisImage = if ($env:REDIS_IMAGE) { $env:REDIS_IMAGE } else { "docker.m.daocloud.io/library/redis:7" }
@@ -74,8 +76,8 @@ if ($Token) {
     curl.exe -fsSL -H "Authorization: Bearer $Token" -H "Accept: application/octet-stream" -o $Manifest "$Api/releases/assets/$mid"
     if ($LASTEXITCODE -ne 0) { Die "manifest 下载失败" }
 } else {
-    curl.exe -fsSL -o $Manifest "$BaseUrl/manifest-$Version.txt"
-    if ($LASTEXITCODE -ne 0) { Die "manifest 下载失败" }
+    curl.exe -fsSL -o $Manifest (Mirror-Url "$BaseUrl/manifest-$Version.txt")
+    if ($LASTEXITCODE -ne 0) { Die "manifest 下载失败（GitHub 被拦时设 `$env:HS_MIRROR='https://gh-proxy.com/' 重跑）" }
 }
 $ManifestMap = @{}
 Get-Content $Manifest | ForEach-Object {
@@ -100,9 +102,9 @@ function Get-Tar($f) {
         if (-not $aid) { Die "release 里没有资产: $f" }
         curl.exe -fSL --retry 3 -H "Authorization: Bearer $Token" -H "Accept: application/octet-stream" -o $part "$Api/releases/assets/$aid"
     } else {
-        curl.exe -fSL --retry 3 -o $part "$BaseUrl/$f"
+        curl.exe -fSL --retry 3 -o $part (Mirror-Url "$BaseUrl/$f")
     }
-    if ($LASTEXITCODE -ne 0) { Die "下载失败: $f（私有库需 HS_GITHUB_TOKEN）" }
+    if ($LASTEXITCODE -ne 0) { Die "下载失败: $f（GitHub 被拦时设 `$env:HS_MIRROR='https://gh-proxy.com/' 重跑；私有库需 HS_GITHUB_TOKEN）" }
     if (Test-Sha $part $f) {
         Move-Item $part $dst -Force
     } else {

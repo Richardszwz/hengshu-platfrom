@@ -50,6 +50,8 @@ irm https://raw.githubusercontent.com/Richardszwz/hengshu-platfrom/main/scripts/
 
 零提问安装：自动从 GitHub Release 拉取本架构交付 tar（**sha256 逐包校验**，断点续传，重跑幂等跳过）→ docker load → 起 redis（AOF 持久化）+ console :8080 + router :9000 + hse :9100 → 健康验收。admin 密码 / API Key / 主密钥全部**自动生成并打印**，同时落盘 `~/hengshu/.env`（仅属主可读）。License 激活、节点纳管、路由规则、语义引擎、模型库等全部安装后打开网页自主配置。
 
+**GitHub 资产 CDN 被拦（curl 错误 28 / SSL timeout）时走镜像站**：`curl -fsSL https://gh-proxy.com/https://raw.githubusercontent.com/.../install.sh | HS_MIRROR=https://gh-proxy.com/ bash`（release 下载全部走镜像前缀）。
+
 常用选项：`--dir PATH` 安装目录 ｜ `--with-image-server` 同时拉图像服务 tar（约 13GB）｜ 已装平台后补拉图像包：`install.sh --image-server-only`。环境变量覆盖：`HS_ADMIN_PASSWORD` / `HS_LAN_IP` / `HS_VERSION`。
 
 ## 快速开始（开发）

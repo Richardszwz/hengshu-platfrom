@@ -10,12 +10,20 @@
 #   --with-image-server     同时拉取图像服务镜像 tar（大，约 13GB，跑图像生成才需要）
 #   --image-server-only     只补拉图像服务 tar 进镜像库（已装过平台时用）
 #
+# 环境变量：HS_DIR 安装目录 ｜ HS_VERSION 版本 ｜ HS_LAN_IP 本机 IP ｜
+#   HS_ADMIN_PASSWORD 指定密码 ｜ HS_GITHUB_TOKEN 私有库回退 ｜
+#   HS_MIRROR GitHub 镜像站前缀（资产 CDN 被拦时，如 https://gh-proxy.com/）｜ REDIS_IMAGE redis 镜像源
+#
 # 设计理念：安装零提问——密钥/密码全部自动生成并打印；License、语义引擎、
 # 规则、租户、模型库等全部在安装完成后打开网页自行配置（见系统设置页）。
 set -euo pipefail
 
 VERSION="${HS_VERSION:-v1.3.0}"
 REPO="Richardszwz/hengshu-platfrom"
+# GitHub 镜像站前缀（GitHub 资产 CDN 被拦时用）：HS_MIRROR=https://gh-proxy.com/
+#  raw/下载类 URL 全部加前缀；API（api.github.com）镜像站一般不支持，此时需 HS_GITHUB_TOKEN 走 API
+MIRROR="${HS_MIRROR:-}"
+_mirror() { [ -n "$MIRROR" ] && printf '%s%s' "$MIRROR" "$1" || printf '%s' "$1"; }
 API="https://api.github.com/repos/${REPO}"
 BASE_URL="https://github.com/${REPO}/releases/download/${VERSION}"
 TOKEN="${HS_GITHUB_TOKEN:-}"   # 仓库已公开——无需 token；留接口供回退私有场景
@@ -116,7 +124,7 @@ fetch_manifest() {
     curl -fsSL -H "Authorization: Bearer $TOKEN" -H "Accept: application/octet-stream" \
       -o "$MANIFEST" "$API/releases/assets/$mid" || die "manifest 下载失败"
   else
-    curl -fsSL -o "$MANIFEST" "$BASE_URL/manifest-$VERSION.txt" || die "manifest 下载失败"
+    curl -fsSL -o "$MANIFEST" "$(_mirror "$BASE_URL/manifest-$VERSION.txt")" </dev/null || die "manifest 下载失败（GitHub 被拦时设 HS_MIRROR=https://gh-proxy.com/ 重跑）"
   fi
 }
 fetch_manifest
@@ -155,8 +163,8 @@ dl() {  # dl <file>
     curl -fSL --retry 3 --progress-bar -H "Authorization: Bearer $TOKEN" -H "Accept: application/octet-stream" \
       -o "$part" "$API/releases/assets/$aid" </dev/null || die "下载失败: $f"
   else
-    # 公开库：直链
-    curl -fSL --retry 3 --progress-bar -o "$part" "$BASE_URL/$f" </dev/null || die "下载失败: $f（私有库需 HS_GITHUB_TOKEN）"
+    # 公开库：直链（支持 HS_MIRROR 镜像前缀）
+    curl -fSL --retry 3 --progress-bar -o "$part" "$(_mirror "$BASE_URL/$f")" </dev/null || die "下载失败: $f（GitHub 被拦时设 HS_MIRROR=https://gh-proxy.com/ 重跑；私有库需 HS_GITHUB_TOKEN）"
   fi
   if verify_sha "$part" "$f"; then
     mv "$part" "$tmp"
@@ -181,8 +189,15 @@ if [ "$WITH_IMAGE" = 1 ] || [ "$IMG_ONLY" = 1 ]; then
     if [ -n "$TOKEN" ]; then
       parts=$(grep -oE "\"name\":\"$t\.part-[a-z]+\"" "$ASSETS_JSON" | wc -l)
     else
-      parts=$(curl -fsSL "https://api.github.com/repos/$REPO/releases/tags/$VERSION" 2>/dev/null \
-              | grep -oE "\"name\":\"$t\.part-[a-z]+\"" | wc -l)
+      # 公开模式不依赖 api.github.com（可能同样被拦）：逐个探测分卷直到 404
+      parts=0
+      for suffix in aa ab ac ad ae af ag ah; do
+        if curl -fsIL --max-time 15 -o /dev/null "$(_mirror "$BASE_URL/$t.part-$suffix")" </dev/null 2>/dev/null; then
+          parts=$((parts+1))
+        else
+          break
+        fi
+      done
     fi
     if [ "${parts:-0}" -gt 0 ] 2>/dev/null; then
       log "下载 $t（$parts 个分卷）"

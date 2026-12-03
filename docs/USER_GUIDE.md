@@ -96,7 +96,9 @@ irm https://raw.githubusercontent.com/Richardszwz/hengshu-platfrom/main/scripts/
 | `--dir PATH` | 安装目录（默认 `~/hengshu` / `~\hengshu`） |
 | `--with-image-server` | 同时拉取图像服务镜像 tar（约 13GB，跑图像生成才需要） |
 | `--image-server-only` | 已装平台，事后补拉图像包进镜像库 |
-| 环境变量 | `HS_ADMIN_PASSWORD`（指定密码）/ `HS_LAN_IP` / `HS_VERSION` / `REDIS_IMAGE` |
+| 环境变量 | `HS_ADMIN_PASSWORD`（指定密码）/ `HS_LAN_IP` / `HS_VERSION` / `HS_MIRROR`（GitHub 镜像站前缀，如 `https://gh-proxy.com/`，资产 CDN 被拦时用）/ `REDIS_IMAGE` |
+
+> **GitHub 资产 CDN 被拦**（curl 错误 28 / SSL connection timeout，卡在 manifest 下载）时，整条命令换镜像站拉取：`curl -fsSL https://gh-proxy.com/https://raw.githubusercontent.com/Richardszwz/hengshu-platfrom/main/scripts/install.sh | HS_MIRROR=https://gh-proxy.com/ bash`
 
 **气隙/无外网环境**：把 `dist/` 整个目录拷到目标机，跳过下载步骤手动执行 §2.1 的 docker load + run。
 
