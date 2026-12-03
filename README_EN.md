@@ -56,6 +56,8 @@ irm https://raw.githubusercontent.com/Richardszwz/hengshu-platfrom/main/scripts/
 
 Zero-question install: pulls the arch-matched delivery tar from GitHub Release (**sha256-verified per package** against the release manifest, resumable downloads, idempotent re-runs that skip completed steps) → docker load → starts redis (AOF persistence) + console :8080 + router :9000 + hse :9100 → health check. Admin password / API key / master key are all **auto-generated and printed**, and also saved to `~/hengshu/.env` (owner-readable only). License activation, node onboarding, routing rules, semantic engine, and model library are all configured via the web UI after install.
 
+**If GitHub's asset CDN is blocked (curl error 28 / SSL timeout), install through a mirror**: `curl -fsSL https://gh-proxy.com/https://raw.githubusercontent.com/.../install.sh | HS_MIRROR=https://gh-proxy.com/ bash` (all release downloads then use the mirror prefix; on Windows set `$env:HS_MIRROR` before running `install.ps1`).
+
 Common options: `--dir PATH` install directory | `--with-image-server` also pulls the image-service tar (~13GB) | on an already-installed platform: `install.sh --image-server-only`. Env overrides: `HS_ADMIN_PASSWORD` / `HS_LAN_IP` / `HS_VERSION`.
 
 ## Quick Start (Development)
