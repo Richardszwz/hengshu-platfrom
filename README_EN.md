@@ -16,6 +16,7 @@ Running multiple LLM instances across several GPU servers usually means fragment
 - **Load-aware scheduling, two generations** — v1 linear scoring (GPU/VRAM/queue/TTFT), v2 predicts TTFT from queue depth + KV-cache occupancy + sliding-window TTFT (GPU util demoted to admission gate); `SCHEDULER_MODE=shadow` runs both and logs divergences
 - **Session affinity** — sticky routing hits instance KV cache; on failure, conversation history is replayed from Redis and rebound automatically
 - **Stream-safe failover** — retry migration only before the first token; after that, clients get a structured SSE error (`upstream_interrupted`, retryable) instead of garbled half-responses
+- **Multi-node PP/TP parallelism** — Ray + vLLM tensor/pipeline parallelism across nodes, so oversized models deploy as one logical instance
 - **Node lifecycle management** — SSH push-install of the Agent, heartbeat health, crash-loop log capture, auto-recovery from external stops, Web terminal with audit recording
 - **HSE routing engine** (licensed STD/PRO/ENT): keyword/context/structure signals → bge-m3 semantic KNN → small-LLM judge, AND/OR condition logic, route-replay decision auditing; image-gen routing (`/v1/images/generations` + chat→image streaming bridge) on PRO/ENT
 - **Tenant governance** — TPM (tokens/min) + concurrency dual-dimension rate limiting (QPS optional), split in/out token metering, model whitelists
@@ -39,6 +40,8 @@ Running multiple LLM instances across several GPU servers usually means fragment
 | x86 + NVIDIA PCIe (L4 / RTX 5090 D / RTX 6000 / L40S / H100 PCIe) | amd64 | pynvml (`--gpus all`) | **X86-1 in production** (serving Qwen3-8B) |
 | Jetson (Orin family) | arm64 | tegrastats injection; pynvml fallback | parser unit-tested |
 | DGX Spark (GB10 unified memory) | arm64 | pynvml with `/proc/meminfo` fallback | **verified on real hardware (S1/S3)** — Qwen-Image-2.1 image gen 82s end-to-end |
+
+Inference service containers uniformly run with `--gpus all` + `--restart unless-stopped`; missing models are auto-copied from peer nodes or pulled online (**integrity-verified before launch is issued**); missing images are pushed from the image registry (docker load via host shared volume).
 
 ## Quick Start (One-Command Install, Production/Demo)
 
