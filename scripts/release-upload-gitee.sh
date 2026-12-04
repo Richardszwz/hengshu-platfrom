@@ -16,8 +16,16 @@ GP=$(echo "$CRED" | awk -F= '/^password=/{print $2}')
 AUTH=(-u "$GU:$GP")
 
 echo "==> 获取/创建 Gitee release $TAG"
+# Gitee 配额教训：附件总量限 1GB，且同名上传=追加不替换——逐文件幂等会攒副本撑爆配额。
+# 因此本脚本默认「删旧 release→重建→全量上传」（附件随 release 删除释放）；--resume 才续传。
 # 探测链 grep 找不到会非零（release 不存在是正常分支），不能触发 set -e
 RID=$(curl -sSL "${AUTH[@]}" "$API/releases/tags/$TAG" | grep -oE '"id":[0-9]+' | head -1 | grep -oE '[0-9]+' || true)
+if [ -n "$RID" ] && [ "${2:-}" != "--resume" ]; then
+  echo "   删除旧 release $RID（释放附件配额，避免同名副本堆积）"
+  curl -fsSL "${AUTH[@]}" -X DELETE "$API/releases/$RID" >/dev/null
+  sleep 3
+  RID=""
+fi
 if [ -z "$RID" ]; then
   BODY=".gitee-rel-body-$$.json"
   printf '{"tag_name":"%s","name":"衡枢 HENGSHU %s","body":"气隙交付 tar（双架构核心包，国内镜像）。一键安装见 scripts/install.sh","target_commitish":"main"}' "$TAG" "$TAG" > "$BODY"
