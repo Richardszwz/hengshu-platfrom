@@ -156,7 +156,9 @@ verify_sha() {  # verify_sha <path> <name>
 # 教训：-C - 对「API 302→S3 签名 URL」的资产接口续传不可靠（重定向后 Range 错位，
 # 实测续传后文件比原包多 1.4MB 且哈希不符）——宁可重下，不要续错。
 dl() {  # dl <file>
-  local f="$1" tmp="$DIR/dist/$f"
+  # 注意：local f=.. tmp=..$f 单行链式声明里，tmp 展开时 f 尚未赋值（set -u 必炸）
+  local f="$1"
+  local tmp="$DIR/dist/$f"
   if [ -f "$tmp" ] && verify_sha "$tmp" "$f"; then
     log "跳过（已存在且 sha256 匹配）: $f"
     return 0
