@@ -9,8 +9,8 @@ mkdir -p dist
 ONLY=""
 [ "${1:-}" = "--only" ] && ONLY="${2:-}"
 
-# 组件:构建上下文（hse 需要仓库根带 libs/；image-server 带 extras/；其余 context=自身目录）
-declare -A CTX=( [agent]=agent [router]=router [console]=console [hse]=. [image-server]=. )
+# 组件:构建上下文（hse/console 需要仓库根带 libs/（hslicense 授权库）；image-server 带 extras/；其余 context=自身目录）
+declare -A CTX=( [agent]=agent [router]=router [console]=. [hse]=. [image-server]=. )
 declare -A DFILE=( [agent]=agent/Dockerfile [router]=router/Dockerfile [console]=console/Dockerfile [hse]=hse/Dockerfile [image-server]=extras/image_server/Dockerfile )
 
 for comp in agent router console hse image-server; do
