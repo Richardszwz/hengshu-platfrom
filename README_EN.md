@@ -51,6 +51,12 @@ Inference service containers uniformly run with `--gpus all` + `--restart unless
 curl -fsSL https://raw.githubusercontent.com/Richardszwz/hengshu-platfrom/main/scripts/install.sh | bash
 ```
 
+**On mainland-China networks, prefer the Gitee mirror** (~2MB/s in practice vs ~50KB/s via GitHub):
+
+```bash
+curl -fsSL https://gitee.com/xbohan/hengshu-platfrom/raw/main/scripts/install.sh | HS_SOURCE=gitee bash
+```
+
 **Windows** (PowerShell, requires Docker Desktop):
 
 ```powershell
