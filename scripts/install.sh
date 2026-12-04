@@ -3,6 +3,8 @@
 #
 # 一键安装（GitHub 拉取）：
 #   curl -fsSL https://raw.githubusercontent.com/Richardszwz/hengshu-platfrom/main/scripts/install.sh | bash
+# 一键安装（Gitee 国内镜像，推荐国内网络）：
+#   curl -fsSL https://gitee.com/xbohan/hengshu-platfrom/raw/main/scripts/install.sh | HS_SOURCE=gitee bash
 #
 # 选项：
 #   --dir PATH              安装目录（默认 ~/hengshu；数据/配置/镜像库都在里面）
@@ -10,8 +12,8 @@
 #   --with-image-server     同时拉取图像服务镜像 tar（大，约 13GB，跑图像生成才需要）
 #   --image-server-only     只补拉图像服务 tar 进镜像库（已装过平台时用）
 #
-# 环境变量：HS_DIR 安装目录 ｜ HS_VERSION 版本 ｜ HS_LAN_IP 本机 IP ｜
-#   HS_ADMIN_PASSWORD 指定密码 ｜ HS_GITHUB_TOKEN 私有库回退 ｜
+# 环境变量：HS_SOURCE github|gitee（下载源）｜ HS_DIR 安装目录 ｜ HS_VERSION 版本 ｜
+#   HS_LAN_IP 本机 IP ｜ HS_ADMIN_PASSWORD 指定密码 ｜ HS_GITHUB_TOKEN 私有库回退 ｜
 #   HS_MIRROR GitHub 镜像站前缀（资产 CDN 被拦时，如 https://gh-proxy.com/）｜ REDIS_IMAGE redis 镜像源
 #
 # 设计理念：安装零提问——密钥/密码全部自动生成并打印；License、语义引擎、
@@ -19,13 +21,23 @@
 set -euo pipefail
 
 VERSION="${HS_VERSION:-v1.3.0}"
-REPO="Richardszwz/hengshu-platfrom"
+# 下载源：HS_SOURCE=github（默认）| gitee（国内镜像，快）。image-server 分卷仅 GitHub 有（Gitee 附件限 100MB）
+SOURCE="${HS_SOURCE:-github}"
+GH_REPO="Richardszwz/hengshu-platfrom"
+GE_REPO="xbohan/hengshu-platfrom"
 # GitHub 镜像站前缀（GitHub 资产 CDN 被拦时用）：HS_MIRROR=https://gh-proxy.com/
 #  raw/下载类 URL 全部加前缀；API（api.github.com）镜像站一般不支持，此时需 HS_GITHUB_TOKEN 走 API
 MIRROR="${HS_MIRROR:-}"
 _mirror() { [ -n "$MIRROR" ] && printf '%s%s' "$MIRROR" "$1" || printf '%s' "$1"; }
-API="https://api.github.com/repos/${REPO}"
-BASE_URL="https://github.com/${REPO}/releases/download/${VERSION}"
+if [ "$SOURCE" = "gitee" ]; then
+  REPO="$GE_REPO"
+  API="https://gitee.com/api/v5/repos/${REPO}"
+  BASE_URL="https://gitee.com/${REPO}/releases/download/${VERSION}"
+else
+  REPO="$GH_REPO"
+  API="https://api.github.com/repos/${REPO}"
+  BASE_URL="https://github.com/${REPO}/releases/download/${VERSION}"
+fi
 TOKEN="${HS_GITHUB_TOKEN:-}"   # 仓库已公开——无需 token；留接口供回退私有场景
 DIR="${HS_DIR:-$HOME/hengshu}"
 ARCH=""
@@ -164,7 +176,7 @@ dl() {  # dl <file>
       -o "$part" "$API/releases/assets/$aid" </dev/null || die "下载失败: $f"
   else
     # 公开库：直链（支持 HS_MIRROR 镜像前缀）
-    curl -fSL --retry 3 --progress-bar -o "$part" "$(_mirror "$BASE_URL/$f")" </dev/null || die "下载失败: $f（GitHub 被拦时设 HS_MIRROR=https://gh-proxy.com/ 重跑；私有库需 HS_GITHUB_TOKEN）"
+    curl -fSL --retry 3 --progress-bar -o "$part" "$(_mirror "${DL_BASE:-$BASE_URL}/$f")" </dev/null || die "下载失败: $f（GitHub 被拦时设 HS_MIRROR=https://gh-proxy.com/ 重跑；私有库需 HS_GITHUB_TOKEN）"
   fi
   if verify_sha "$part" "$f"; then
     mv "$part" "$tmp"
@@ -184,6 +196,12 @@ fi
 
 if [ "$WITH_IMAGE" = 1 ] || [ "$IMG_ONLY" = 1 ]; then
   # image-server 超 GitHub 单资产 2GB 上限 → 分卷发布，下载后 cat 拼装
+  # Gitee 附件限 100MB 放不下分卷——gitee 源时这部分回落 GitHub 通道
+  IMG_BASE="$BASE_URL"
+  if [ "$SOURCE" = "gitee" ]; then
+    warn "image-server 仅发布在 GitHub Release（Gitee 附件限 100MB）——该部分改走 GitHub（必要时配 HS_MIRROR）"
+    IMG_BASE="https://github.com/${GH_REPO}/releases/download/${VERSION}"
+  fi
   for a in x86_64 aarch64; do
     t="image-server-$a.tar"
     if [ -n "$TOKEN" ]; then
@@ -192,7 +210,7 @@ if [ "$WITH_IMAGE" = 1 ] || [ "$IMG_ONLY" = 1 ]; then
       # 公开模式不依赖 api.github.com（可能同样被拦）：逐个探测分卷直到 404
       parts=0
       for suffix in aa ab ac ad ae af ag ah; do
-        if curl -fsIL --max-time 15 -o /dev/null "$(_mirror "$BASE_URL/$t.part-$suffix")" </dev/null 2>/dev/null; then
+        if curl -fsIL --max-time 15 -o /dev/null "$(_mirror "$IMG_BASE/$t.part-$suffix")" </dev/null 2>/dev/null; then
           parts=$((parts+1))
         else
           break
@@ -204,7 +222,7 @@ if [ "$WITH_IMAGE" = 1 ] || [ "$IMG_ONLY" = 1 ]; then
       i=0
       for suffix in aa ab ac ad ae af ag ah; do
         [ "$i" -ge "$parts" ] && break
-        dl "$t.part-$suffix"; i=$((i+1))
+        DL_BASE="$IMG_BASE" dl "$t.part-$suffix"; i=$((i+1))
       done
       log "拼装 $t"
       cat "$DIR/dist/$t".part-* > "$DIR/dist/$t" \
@@ -214,7 +232,7 @@ if [ "$WITH_IMAGE" = 1 ] || [ "$IMG_ONLY" = 1 ]; then
       log "$t 拼装校验通过"
     else
       # 兼容未分卷（小体积直接发布的情况）
-      dl "$t"
+      DL_BASE="$IMG_BASE" dl "$t"
     fi
   done
 fi

@@ -81,6 +81,12 @@
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/Richardszwz/hengshu-platfrom/main/scripts/install.sh | bash
+
+**国内网络推荐走 Gitee 镜像**（实测 ~2MB/s vs GitHub ~50KB/s）：
+
+```bash
+curl -fsSL https://gitee.com/xbohan/hengshu-platfrom/raw/main/scripts/install.sh | HS_SOURCE=gitee bash
+```
 ```
 
 **Windows**（PowerShell，需 Docker Desktop）：
