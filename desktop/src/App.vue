@@ -2,7 +2,6 @@
 import { ref, onMounted, onUnmounted, nextTick } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
-import { getCurrentWindow } from '@tauri-apps/api/window'
 
 type DockerState = { installed: boolean; running: boolean; version: string }
 type PlatformState = { running: boolean; version: string; services: Record<string, boolean> }
@@ -41,7 +40,15 @@ async function refreshPlatform() {
 async function boot() {
   await Promise.all([refreshDocker(), refreshPlatform()])
   installDir.value = await invoke('default_install_dir')
-  mode.value = platform.value.running ? 'launcher' : 'wizard'
+  if (platform.value.running) {
+    // 已装平台：不显示向导，整窗直进主程序页面（控制台）
+    await invoke('open_console')
+    return
+  }
+  // 控制台没跑但有任一容器在 → 启动器（可一键拉起）；全无 → 安装向导
+  const anySvc = Object.values(platform.value.services).some(Boolean)
+  mode.value = anySvc ? 'launcher' : 'wizard'
+  await invoke('show_main')
 }
 
 let unlisten: (() => void) | null = null
@@ -97,23 +104,9 @@ async function toggleServices(start: boolean) {
   await refreshPlatform()
 }
 function relog() { mode.value = 'wizard'; step.value = 0; refreshDocker() }
-
-const appWindow = getCurrentWindow()
-const winClose = () => appWindow.close()
-const winMin = () => appWindow.minimize()
 </script>
 
 <template>
-  <div class="titlebar" data-tauri-drag-region>
-    <div class="dot" data-tauri-drag-region></div>
-    <span class="name" data-tauri-drag-region>衡枢 HENGSHU</span>
-    <span class="slogan" data-tauri-drag-region>万流归一，衡以分之</span>
-    <div class="win-btns">
-      <button @click="winMin">—</button>
-      <button @click="winClose">✕</button>
-    </div>
-  </div>
-
   <div class="main">
     <!-- 加载 -->
     <div v-if="mode === 'loading'" class="card" style="text-align:center;color:var(--muted)">

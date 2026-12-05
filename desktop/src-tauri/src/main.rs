@@ -121,9 +121,22 @@ fn services_toggle(start: bool) -> bool {
 
 #[tauri::command]
 fn open_console(app: AppHandle) -> Result<(), String> {
-    // 直接把主窗口导航到控制台（同进程 webview，保持桌面图标入口）
+    // 主程序页面 = 控制台本体：整窗导航过去（navigate 是官方 API，比 eval(location) 可靠）
     let win = app.get_webview_window("main").ok_or("no main window")?;
-    win.eval("window.location.replace('http://127.0.0.1:8080')").map_err(|e| e.to_string())
+    let url = url::Url::parse("http://127.0.0.1:8080").map_err(|e: url::ParseError| e.to_string())?;
+    win.navigate(url).map_err(|e| e.to_string())?;
+    let _ = win.show();
+    let _ = win.set_focus();
+    Ok(())
+}
+
+#[tauri::command]
+fn show_main(app: AppHandle) -> Result<(), String> {
+    // 窗口初始 visible:false（避免已装平台用户看到向导闪屏）——判定完成后由前端调用显示
+    let win = app.get_webview_window("main").ok_or("no main window")?;
+    win.show().map_err(|e| e.to_string())?;
+    let _ = win.set_focus();
+    Ok(())
 }
 
 #[tauri::command]
@@ -190,7 +203,7 @@ fn install_docker(app: AppHandle) -> Result<(), String> {
                           (systemctl enable --now docker 2>/dev/null || service docker start || true) && \
                           usermod -aG docker $(logname 2>/dev/null || echo $SUDO_USER)";
             let mut c = Command::new("pkexec");
-            c.args(["bash", "-c", script]).stdout(Stdio::piped()).stderr(Stdio::piped());
+            c.args(["bash", "-c", script]).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
             match c.spawn() {
                 Ok(mut child) => {
                     if let Some(e) = child.stderr.take() { stream_lines(e, win.clone()); }
@@ -334,6 +347,9 @@ fn run_install(app: AppHandle, dir: String, source: String, with_image: bool) ->
              .arg(&script)
              .env("HS_SOURCE", &source)
              .env("HS_DIR", &dir)
+             // stdin 必须置 null——继承 stdin 时 powershell 脚本结束后会等 stdin EOF，
+             // 进程赖着不走（用户看到「安装完还有个 PowerShell 在跑，关 APP 才退」）
+             .stdin(Stdio::null())
              .stdout(Stdio::piped()).stderr(Stdio::piped());
             if with_image { c.env("HS_WITH_IMAGE_SERVER", "1"); }
             c
@@ -344,6 +360,7 @@ fn run_install(app: AppHandle, dir: String, source: String, with_image: bool) ->
             let mut c = Command::new("bash");
             c.arg(script).arg("--dir").arg(&dir)
              .env("HS_SOURCE", &source)
+             .stdin(Stdio::null())
              .stdout(Stdio::piped()).stderr(Stdio::piped());
             if with_image { c.arg("--with-image-server"); }
             c
@@ -396,7 +413,7 @@ fn main() {
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
             check_docker, check_platform, default_install_dir,
-            services_toggle, open_console, run_install,
+            services_toggle, open_console, show_main, run_install,
             install_docker, start_docker
         ])
         .run(tauri::generate_context!())
