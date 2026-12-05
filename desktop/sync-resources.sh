@@ -5,4 +5,5 @@ cd "$(dirname "$0")/.."
 mkdir -p desktop/src-tauri/resources
 cp scripts/install.sh desktop/src-tauri/resources/install.sh
 cp scripts/install.ps1 desktop/src-tauri/resources/install.ps1
-echo "✓ resources 已同步（install.sh / install.ps1）"
+cp desktop/cleanup.ps1 desktop/src-tauri/resources/cleanup.ps1
+echo "✓ resources 已同步（install.sh / install.ps1 / cleanup.ps1）"

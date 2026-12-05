@@ -336,6 +336,14 @@ fn run_install(app: AppHandle, dir: String, source: String, with_image: bool) ->
         let done = |code: i32| { let _ = win.emit("install-done", code); };
         emit(format!("==> 衡枢 HENGSHU 安装开始（源：{}）", source));
 
+        // 安装目录落注册表——卸载钩子据此清平台目录（cleanup.ps1 读取）
+        #[cfg(target_os = "windows")]
+        {
+            let mut reg = Command::new("reg");
+            reg.args(["add", r"HKCU\SOFTWARE\HENGSHU", "/v", "InstallDir", "/t", "REG_SZ", "/d", &dir, "/f"]);
+            let _ = run_silent(reg);
+        }
+
         #[cfg(target_os = "windows")]
         let mut cmd = {
             // 教训：不要用 "& script *>&1 | Tee-Object" 的 -Command 包装——PowerShell 管道在

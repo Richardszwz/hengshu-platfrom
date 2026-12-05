@@ -39,7 +39,8 @@
     ],
     "resources": [
       "resources/install.sh",
-      "resources/install.ps1"
+      "resources/install.ps1",
+      "resources/cleanup.ps1"
     ],
     "windows": {
       "nsis": {
@@ -47,7 +48,8 @@
         "displayLanguageSelector": false,
         "languages": [
           "SimpChinese"
-        ]
+        ],
+        "installerHooks": "windows/uninstall-hooks.nsh"
       }
     },
     "linux": {
