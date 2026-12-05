@@ -111,7 +111,7 @@ const winMin = () => appWindow.minimize()
         <div class="ver">推理负载均衡平台 v{{ platform.version || '1.3.0' }}</div>
       </div>
       <div class="card">
-        <h3>服务状态</h3>
+        <h3>服务状态（docker 容器）</h3>
         <div class="status-grid">
           <div class="status-cell" v-for="(up, name) in platform.services" :key="name">
             <div class="k">{{ name }}</div>
