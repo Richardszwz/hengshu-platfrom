@@ -18,7 +18,19 @@ const withImage = ref(false)
 const logs = ref<string[]>([])
 const installing = ref(false)
 const installFailed = ref(false)
+const dockerBusy = ref(false)
 const isWindows = navigator.userAgent.includes('Windows')
+
+async function dockerInstall() {
+  dockerBusy.value = true
+  logs.value = []
+  await invoke('install_docker')
+}
+async function dockerStart() {
+  dockerBusy.value = true
+  logs.value = []
+  await invoke('start_docker')
+}
 
 async function refreshDocker() {
   docker.value = await invoke('check_docker')
@@ -41,6 +53,10 @@ onMounted(async () => {
     await nextTick()
     const el = document.querySelector('.term')
     if (el) el.scrollTop = el.scrollHeight
+  })
+  await listen<number>('docker-install-done', async () => {
+    dockerBusy.value = false
+    await refreshDocker()
   })
   unlistenDone = await listen<number>('install-done', async (code) => {
     installing.value = false
@@ -147,13 +163,25 @@ const winMin = () => appWindow.minimize()
           <span class="badge" :class="docker.running ? 'ok' : 'err'">{{ docker.running ? 'OK' : '未运行' }}</span>
           <span>Docker 守护进程{{ isWindows ? '（Docker Desktop）' : '' }}</span>
         </div>
-        <div v-if="!docker.installed" style="margin-top:14px;color:var(--muted);font-size:13px;line-height:1.8">
+        <div v-if="!docker.installed && !dockerBusy" style="margin-top:14px;color:var(--muted);font-size:13px;line-height:1.8">
           {{ isWindows
-            ? '请先安装 Docker Desktop（winget install Docker.DockerDesktop），装完启动它再回来。'
-            : '请先安装 Docker：curl -fsSL https://get.docker.com | bash' }}
+            ? '点击下方按钮自动下载 Docker Desktop 安装器（安装过程会弹 UAC 授权框，请允许）。'
+            : '点击下方按钮一键安装 Docker（会弹出系统授权框，请输入密码允许）。' }}
+        </div>
+        <div v-if="docker.installed && !docker.running && !dockerBusy" style="margin-top:14px;color:var(--muted);font-size:13px;line-height:1.8">
+          {{ isWindows ? 'Docker Desktop 未运行，点击下方按钮启动（首次初始化需 1-3 分钟）。' : 'docker 服务未运行，点击下方按钮启动（可能弹授权框）。' }}
+        </div>
+        <div class="term" v-if="logs.length && step === 0" style="height:180px;margin-top:12px">
+          <div v-for="(l, i) in logs" :key="i" :class="{err: l.includes('[×]'), ok: l.includes('✓')}">{{ l }}</div>
         </div>
         <div class="actions">
-          <button class="btn ghost" @click="refreshDocker">重新检测</button>
+          <button class="btn ghost" @click="refreshDocker" :disabled="dockerBusy">重新检测</button>
+          <button class="btn ghost" v-if="!docker.installed" @click="dockerInstall" :disabled="dockerBusy">
+            {{ dockerBusy ? '安装中…' : '安装 Docker' }}
+          </button>
+          <button class="btn ghost" v-else-if="!docker.running" @click="dockerStart" :disabled="dockerBusy">
+            {{ dockerBusy ? '启动中…' : '启动 Docker' }}
+          </button>
           <button class="btn" :disabled="!docker.running" @click="step = 1">下一步</button>
         </div>
       </div>

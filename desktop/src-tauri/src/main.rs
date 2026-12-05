@@ -103,6 +103,112 @@ fn open_console(app: AppHandle) -> Result<(), String> {
 }
 
 #[tauri::command]
+fn install_docker(app: AppHandle) -> Result<(), String> {
+    let win = app.clone();
+    std::thread::spawn(move || {
+        let emit = |l: String| { let _ = win.emit("install-log", l); };
+        let done = |code: i32| { let _ = win.emit("docker-install-done", code); };
+        #[cfg(target_os = "windows")]
+        {
+            emit("==> 下载 Docker Desktop 安装器（约 500MB，请耐心等待）…".into());
+            let tmp = std::env::temp_dir().join("DockerDesktopInstaller.exe");
+            let mut dl = Command::new("curl.exe");
+            dl.args(["-fSL", "--ssl-no-revoke", "--retry", "3", "-o"])
+              .arg(&tmp)
+              .arg("https://desktop.docker.com/win/main/amd64/Docker%20Desktop%20Installer.exe");
+            match run_silent(dl) {
+                Some(_) => {
+                    emit("✓ 下载完成，启动安装器（会弹 UAC 授权框，请允许）…".into());
+                    match Command::new(&tmp).spawn() {
+                        Ok(_) => {
+                            emit("安装器已打开：按向导装完并启动 Docker Desktop，然后回来点「重新检测」。".into());
+                            done(0);
+                        }
+                        Err(e) => { emit(format!("[×] 安装器启动失败: {e}")); done(-1); }
+                    }
+                }
+                None => { emit("[×] 下载失败——检查网络后重试".into()); done(-1); }
+            }
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            emit("==> 一键安装 Docker（即将弹出系统授权框，请输入密码允许）…".into());
+            let script = "curl -fsSL https://get.docker.com | bash && \
+                          (systemctl enable --now docker 2>/dev/null || service docker start || true) && \
+                          usermod -aG docker $(logname 2>/dev/null || echo $SUDO_USER)";
+            let mut c = Command::new("pkexec");
+            c.args(["bash", "-c", script]).stdout(Stdio::piped()).stderr(Stdio::piped());
+            match c.spawn() {
+                Ok(mut child) => {
+                    let out = child.stdout.take(); let err = child.stderr.take();
+                    let w2 = win.clone();
+                    let t = std::thread::spawn(move || {
+                        if let Some(e) = err {
+                            for line in BufReader::new(e).lines().map_while(Result::ok) {
+                                let _ = w2.emit("install-log", line);
+                            }
+                        }
+                    });
+                    if let Some(o) = out {
+                        for line in BufReader::new(o).lines().map_while(Result::ok) { emit(line); }
+                    }
+                    let _ = t.join();
+                    match child.wait() {
+                        Ok(st) if st.success() => {
+                            emit("✓ Docker 安装完成。当前用户已加入 docker 组——注销重登后生效；点「重新检测」。".into());
+                            done(0);
+                        }
+                        _ => { emit("[×] 安装未完成（可能取消了授权）".into()); done(-1); }
+                    }
+                }
+                Err(e) => {
+                    emit(format!("[×] pkexec 不可用({e})——请手动执行: curl -fsSL https://get.docker.com | sudo bash"));
+                    done(-1);
+                }
+            }
+        }
+    });
+    Ok(())
+}
+
+#[tauri::command]
+fn start_docker(app: AppHandle) -> Result<(), String> {
+    let win = app.clone();
+    std::thread::spawn(move || {
+        let emit = |l: String| { let _ = win.emit("install-log", l); };
+        let done = |code: i32| { let _ = win.emit("docker-install-done", code); };
+        #[cfg(target_os = "windows")]
+        {
+            emit("==> 启动 Docker Desktop（首次初始化需 1-3 分钟）…".into());
+            let p = r"C:\Program Files\Docker\Docker\Docker Desktop.exe";
+            match Command::new(p).spawn() {
+                Ok(_) => {
+                    // 轮询等守护就绪（最多 3 分钟）
+                    for _ in 0..36 {
+                        std::thread::sleep(std::time::Duration::from_secs(5));
+                        if check_docker().running { emit("✓ Docker 已就绪".into()); done(0); return; }
+                    }
+                    emit("[!] Docker Desktop 还在初始化——稍等后点「重新检测」".into());
+                    done(1);
+                }
+                Err(e) => { emit(format!("[×] 启动失败: {e}（确认安装路径 {p}）")); done(-1); }
+            }
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            emit("==> 启动 docker 服务（可能弹授权框）…".into());
+            let mut c = Command::new("pkexec");
+            c.args(["bash", "-c", "systemctl start docker 2>/dev/null || service docker start"]);
+            match run_silent(c) {
+                Some(_) => { emit("✓ docker 服务已启动".into()); done(0); }
+                None => { emit("[×] 启动失败——可能取消了授权或服务异常".into()); done(-1); }
+            }
+        }
+    });
+    Ok(())
+}
+
+#[tauri::command]
 fn run_install(app: AppHandle, dir: String, source: String, with_image: bool) -> Result<(), String> {
     let res_dir = app.path().resource_dir().map_err(|e| e.to_string())?
         .join("resources");
@@ -185,7 +291,8 @@ fn main() {
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
             check_docker, check_platform, default_install_dir,
-            services_toggle, open_console, run_install
+            services_toggle, open_console, run_install,
+            install_docker, start_docker
         ])
         .run(tauri::generate_context!())
         .expect("error while running 衡枢 HENGSHU desktop");
