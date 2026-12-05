@@ -36,6 +36,14 @@
 
 ## 快速开始（一键安装，生产/演示）
 
+### 方式 A：桌面 APP（推荐给普通用户）
+
+下载对应平台的安装包（Windows `.exe` / Linux `.deb` 或 `.AppImage`，仅约 8MB——镜像在安装向导里按需拉取），双击安装后桌面出现「衡枢 HENGSHU」图标。APP 内完成：环境检测 → 选源（Gitee/GitHub）→ 一键安装（日志全程可视）→ 打开控制台。已装好的机器上它即是启动器（服务启停 + 一键进控制台）。
+
+构建安装包：Windows 本仓 `desktop/` 下 `npm run tauri build`；Linux 在目标架构机器上跑 `bash desktop/build-linux.sh`（Spark=aarch64 产出 deb+AppImage）。
+
+### 方式 B：命令行一键脚本（服务器/极客）
+
 **Linux**（x86_64 / aarch64，自动探测）：
 
 ```bash

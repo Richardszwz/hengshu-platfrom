@@ -45,6 +45,14 @@ Inference service containers uniformly run with `--gpus all` + `--restart unless
 
 ## Quick Start (One-Command Install, Production/Demo)
 
+### Option A: Desktop App (recommended for regular users)
+
+Download the installer for your platform (Windows `.exe` / Linux `.deb` or `.AppImage`, only ~8MB — images are pulled on demand inside the install wizard), double-click to install, and a "衡枢 HENGSHU" icon appears on the desktop. The app walks you through everything: environment checks → source selection (Gitee/GitHub) → one-click install (live logs) → open the console. On an already-installed machine it doubles as a launcher (service start/stop + one-click console access).
+
+Build the installers: on Windows run `npm run tauri build` under `desktop/` in this repo; on Linux run `bash desktop/build-linux.sh` on a machine of the target architecture (Spark = aarch64 produces deb + AppImage).
+
+### Option B: One-command CLI install (servers / power users)
+
 **Linux** (x86_64 / aarch64, auto-detected):
 
 ```bash
