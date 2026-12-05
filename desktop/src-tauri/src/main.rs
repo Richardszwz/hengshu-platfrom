@@ -180,8 +180,50 @@ fn start_docker(app: AppHandle) -> Result<(), String> {
         #[cfg(target_os = "windows")]
         {
             emit("==> 启动 Docker Desktop（首次初始化需 1-3 分钟）…".into());
-            let p = r"C:\Program Files\Docker\Docker\Docker Desktop.exe";
-            match Command::new(p).spawn() {
+            // 安装路径三路探测：默认路径 → 注册表卸载项 InstallLocation → where docker 反推
+            fn find_docker_desktop() -> Option<std::path::PathBuf> {
+                let default = std::path::PathBuf::from(r"C:\Program Files\Docker\Docker\Docker Desktop.exe");
+                if default.exists() { return Some(default); }
+                // 注册表：HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Docker Desktop
+                if let Some(out) = run_silent({
+                    let mut c = Command::new("reg");
+                    c.args(["query", r"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Docker Desktop",
+                            "/v", "InstallLocation"]);
+                    c
+                }) {
+                    if let Some(line) = out.lines().find(|l| l.contains("InstallLocation")) {
+                        if let Some(dir) = line.split("REG_SZ").nth(1) {
+                            let p = std::path::PathBuf::from(dir.trim()).join("Docker Desktop.exe");
+                            if p.exists() { return Some(p); }
+                        }
+                    }
+                }
+                // where docker → <root>\resources\bin\docker.exe 反推根目录
+                if let Some(out) = run_silent({
+                    let mut c = Command::new("where.exe");
+                    c.arg("docker");
+                    c
+                }) {
+                    if let Some(first) = out.lines().next() {
+                        if let Some(root) = std::path::Path::new(first.trim()).parent()
+                            .and_then(|p| p.parent()).and_then(|p| p.parent()) {
+                            let p = root.join("Docker Desktop.exe");
+                            if p.exists() { return Some(p); }
+                        }
+                    }
+                }
+                None
+            }
+            let p = match find_docker_desktop() {
+                Some(p) => p,
+                None => {
+                    emit("[×] 找不到 Docker Desktop.exe（默认路径/注册表/where docker 三路均落空）——请手动从开始菜单启动 Docker Desktop，然后点「重新检测」".into());
+                    done(-1);
+                    return;
+                }
+            };
+            emit(format!("    路径: {}", p.display()));
+            match Command::new(&p).spawn() {
                 Ok(_) => {
                     // 轮询等守护就绪（最多 3 分钟）
                     for _ in 0..36 {
@@ -191,7 +233,7 @@ fn start_docker(app: AppHandle) -> Result<(), String> {
                     emit("[!] Docker Desktop 还在初始化——稍等后点「重新检测」".into());
                     done(1);
                 }
-                Err(e) => { emit(format!("[×] 启动失败: {e}（确认安装路径 {p}）")); done(-1); }
+                Err(e) => { emit(format!("[×] 启动失败: {e}（路径 {}）", p.display())); done(-1); }
             }
         }
         #[cfg(not(target_os = "windows"))]
