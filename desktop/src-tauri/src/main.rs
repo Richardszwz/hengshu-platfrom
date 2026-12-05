@@ -110,14 +110,43 @@ fn install_docker(app: AppHandle) -> Result<(), String> {
         let done = |code: i32| { let _ = win.emit("docker-install-done", code); };
         #[cfg(target_os = "windows")]
         {
-            emit("==> 下载 Docker Desktop 安装器（约 500MB，请耐心等待）…".into());
+            emit("==> 下载 Docker Desktop 安装器（约 500MB）…".into());
             let tmp = std::env::temp_dir().join("DockerDesktopInstaller.exe");
             let mut dl = Command::new("curl.exe");
             dl.args(["-fSL", "--ssl-no-revoke", "--retry", "3", "-o"])
               .arg(&tmp)
-              .arg("https://desktop.docker.com/win/main/amd64/Docker%20Desktop%20Installer.exe");
-            match run_silent(dl) {
-                Some(_) => {
+              .arg("https://desktop.docker.com/win/main/amd64/Docker%20Desktop%20Installer.exe")
+              .stdout(Stdio::null()).stderr(Stdio::null());
+            #[cfg(target_os = "windows")]
+            {
+                use std::os::windows::process::CommandExt;
+                dl.creation_flags(0x08000000);
+            }
+            // 进度心跳：每 2 秒报一次已下载体积，让用户看得见活
+            let tmp_probe = tmp.clone();
+            let win_probe = win.clone();
+            let stop_flag = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let stop2 = stop_flag.clone();
+            let heartbeat = std::thread::spawn(move || {
+                let mut last_mb = u64::MAX;
+                while !stop2.load(std::sync::atomic::Ordering::Relaxed) {
+                    std::thread::sleep(std::time::Duration::from_secs(2));
+                    let mb = std::fs::metadata(&tmp_probe).map(|m| m.len() >> 20).unwrap_or(0);
+                    if mb != last_mb {
+                        let _ = win_probe.emit("install-log", format!("    …已下载 {mb} MB"));
+                        last_mb = mb;
+                    }
+                }
+            });
+            let spawned = dl.spawn();
+            let result = match spawned {
+                Ok(mut child) => child.wait().map(|s| s.success()).unwrap_or(false),
+                Err(_) => false,
+            };
+            stop_flag.store(true, std::sync::atomic::Ordering::Relaxed);
+            let _ = heartbeat.join();
+            match result {
+                true => {
                     emit("✓ 下载完成，启动安装器（会弹 UAC 授权框，请允许）…".into());
                     match Command::new(&tmp).spawn() {
                         Ok(_) => {
@@ -127,7 +156,7 @@ fn install_docker(app: AppHandle) -> Result<(), String> {
                         Err(e) => { emit(format!("[×] 安装器启动失败: {e}")); done(-1); }
                     }
                 }
-                None => { emit("[×] 下载失败——检查网络后重试".into()); done(-1); }
+                false => { emit("[×] 下载失败——检查网络后重试".into()); done(-1); }
             }
         }
         #[cfg(not(target_os = "windows"))]
@@ -225,10 +254,13 @@ fn start_docker(app: AppHandle) -> Result<(), String> {
             emit(format!("    路径: {}", p.display()));
             match Command::new(&p).spawn() {
                 Ok(_) => {
-                    // 轮询等守护就绪（最多 3 分钟）
-                    for _ in 0..36 {
+                    // 轮询等守护就绪（最多 3 分钟），每 15 秒报一次心跳
+                    for i in 0..36 {
                         std::thread::sleep(std::time::Duration::from_secs(5));
                         if check_docker().running { emit("✓ Docker 已就绪".into()); done(0); return; }
+                        if (i + 1) % 3 == 0 {
+                            emit(format!("    …等待 Docker 就绪（{}s）", (i + 1) * 5));
+                        }
                     }
                     emit("[!] Docker Desktop 还在初始化——稍等后点「重新检测」".into());
                     done(1);
