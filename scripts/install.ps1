@@ -14,10 +14,20 @@
 $ErrorActionPreference = "Stop"
 
 $Version = if ($env:HS_VERSION) { $env:HS_VERSION } else { "v1.3.0" }
-$Repo = "Richardszwz/hengshu-platfrom"
-$Api = "https://api.github.com/repos/$Repo"
-$BaseUrl = "https://github.com/$Repo/releases/download/$Version"
-$Token = $env:HS_GITHUB_TOKEN   # 仓库已公开——无需 token；留接口供回退私有场景
+# 下载源：HS_SOURCE=github（默认）| gitee（国内镜像，快约 40 倍）
+$Source = if ($env:HS_SOURCE) { $env:HS_SOURCE } else { "github" }
+$GhRepo = "Richardszwz/hengshu-platfrom"
+$GeRepo = "xbohan/hengshu-platfrom"
+if ($Source -eq "gitee") {
+    $Repo = $GeRepo
+    $Api = "https://gitee.com/api/v5/repos/$Repo"
+    $BaseUrl = "https://gitee.com/$Repo/releases/download/$Version"
+} else {
+    $Repo = $GhRepo
+    $Api = "https://api.github.com/repos/$Repo"
+    $BaseUrl = "https://github.com/$Repo/releases/download/$Version"
+}
+$Token = $env:HS_GITHUB_TOKEN   # 仓库已公开——无需 token；留接口供回退私有场景（token 路径仅 GitHub）
 $Mirror = $env:HS_MIRROR        # GitHub 镜像站前缀（资产 CDN 被拦时，如 https://gh-proxy.com/）
 function Mirror-Url($u) { if ($Mirror) { return "$Mirror$u" } else { return $u } }
 $Dir = if ($env:HS_DIR) { $env:HS_DIR } else { Join-Path $env:USERPROFILE "hengshu" }
@@ -59,7 +69,7 @@ $AssetsJson = Join-Path "$Dir\dist" ".assets-$Version.json"
 $Headers = @{}
 if ($Token) {
     $Headers = @{ Authorization = "Bearer $Token"; "User-Agent" = "hs-install" }
-    curl.exe -fsSL -H "Authorization: Bearer $Token" -H "User-Agent: hs-install" "$Api/releases/tags/$Version" -o $AssetsJson
+    curl.exe --connect-timeout 15 -fsSL -H "Authorization: Bearer $Token" -H "User-Agent: hs-install" "$Api/releases/tags/$Version" -o $AssetsJson
     if ($LASTEXITCODE -ne 0) { Die "release 资产清单获取失败（检查 HS_GITHUB_TOKEN 权限：需 repo 读）" }
 }
 
@@ -73,10 +83,10 @@ $Manifest = Join-Path "$Dir\dist" "manifest-$Version.txt"
 if ($Token) {
     $mid = Get-AssetId "manifest-$Version.txt"
     if (-not $mid) { Die "release 缺 manifest-$Version.txt" }
-    curl.exe -fsSL -H "Authorization: Bearer $Token" -H "Accept: application/octet-stream" -o $Manifest "$Api/releases/assets/$mid"
+    curl.exe --connect-timeout 15 -fsSL -H "Authorization: Bearer $Token" -H "Accept: application/octet-stream" -o $Manifest "$Api/releases/assets/$mid"
     if ($LASTEXITCODE -ne 0) { Die "manifest 下载失败" }
 } else {
-    curl.exe -fsSL -o $Manifest (Mirror-Url "$BaseUrl/manifest-$Version.txt")
+    curl.exe --connect-timeout 15 -fsSL -o $Manifest (Mirror-Url "$BaseUrl/manifest-$Version.txt")
     if ($LASTEXITCODE -ne 0) { Die "manifest 下载失败（GitHub 被拦时设 `$env:HS_MIRROR='https://gh-proxy.com/' 重跑）" }
 }
 $ManifestMap = @{}
@@ -91,7 +101,7 @@ function Test-Sha($path, $name) {
 }
 
 # ---------- 下载（下到 .download 临时文件→校验→转正；不用 -C - 续传——302 重定向下不可靠） ----------
-function Get-Tar($f) {
+function Get-Tar($f, $base = $BaseUrl) {
     $dst = Join-Path "$Dir\dist" $f
     if ((Test-Path $dst) -and (Test-Sha $dst $f)) { Log "跳过（sha256 匹配）: $f"; return }
     Log "下载 $f"
@@ -100,9 +110,9 @@ function Get-Tar($f) {
     if ($Token) {
         $aid = Get-AssetId $f
         if (-not $aid) { Die "release 里没有资产: $f" }
-        curl.exe -fSL --retry 3 -H "Authorization: Bearer $Token" -H "Accept: application/octet-stream" -o $part "$Api/releases/assets/$aid"
+        curl.exe --connect-timeout 15 -fSL --retry 3 -H "Authorization: Bearer $Token" -H "Accept: application/octet-stream" -o $part "$Api/releases/assets/$aid"
     } else {
-        curl.exe -fSL --retry 3 -o $part (Mirror-Url "$BaseUrl/$f")
+        curl.exe --connect-timeout 15 -fSL --retry 3 -o $part (Mirror-Url "$base/$f")
     }
     if ($LASTEXITCODE -ne 0) { Die "下载失败: $f（GitHub 被拦时设 `$env:HS_MIRROR='https://gh-proxy.com/' 重跑；私有库需 HS_GITHUB_TOKEN）" }
     if (Test-Sha $part $f) {

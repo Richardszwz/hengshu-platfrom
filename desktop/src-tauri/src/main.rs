@@ -2,9 +2,33 @@
 // 职责：环境检测（docker）→ 执行一键安装脚本（输出流式推前端）→ 服务管理 → 打开控制台
 use serde::Serialize;
 use std::collections::BTreeMap;
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Read};
 use std::process::{Command, Stdio};
 use tauri::{AppHandle, Emitter, Manager};
+
+// 子进程输出逐行转发到前端日志事件。
+// Windows 中文区 PowerShell 输出是 GBK 而非 UTF-8——BufRead::lines() 的 UTF-8 解码
+// 遇到 GBK 字节直接报错，配合 map_while(Result::ok) 会在第一行中文处静默截断（「死寂」根因之一）。
+// 逐字节按行读，UTF-8 失败时回退 GBK 解码。
+fn stream_lines<R: Read + Send + 'static>(r: R, win: AppHandle) -> std::thread::JoinHandle<()> {
+    std::thread::spawn(move || {
+        let mut br = BufReader::new(r);
+        loop {
+            let mut buf = Vec::new();
+            match br.read_until(b'\n', &mut buf) {
+                Ok(0) => break,
+                Ok(_) => {
+                    let line = match String::from_utf8(buf.clone()) {
+                        Ok(s) => s,
+                        Err(_) => encoding_rs::GBK.decode(&buf).0.into_owned(),
+                    };
+                    let _ = win.emit("install-log", line.trim_end().to_string());
+                }
+                Err(_) => break,
+            }
+        }
+    })
+}
 
 const CONSOLE_HEALTHZ: &str = "http://127.0.0.1:8080/api/healthz";
 const SERVICES: [&str; 4] = ["hengshu-redis", "hengshu-console", "hengshu-router", "hengshu-hse"];
@@ -169,19 +193,25 @@ fn install_docker(app: AppHandle) -> Result<(), String> {
             c.args(["bash", "-c", script]).stdout(Stdio::piped()).stderr(Stdio::piped());
             match c.spawn() {
                 Ok(mut child) => {
-                    let out = child.stdout.take(); let err = child.stderr.take();
-                    let w2 = win.clone();
-                    let t = std::thread::spawn(move || {
-                        if let Some(e) = err {
-                            for line in BufReader::new(e).lines().map_while(Result::ok) {
-                                let _ = w2.emit("install-log", line);
+                    if let Some(e) = child.stderr.take() { stream_lines(e, win.clone()); }
+                    if let Some(o) = child.stdout.take() {
+                        let w2 = win.clone();
+                        let mut br = BufReader::new(o);
+                        loop {
+                            let mut buf = Vec::new();
+                            match br.read_until(b'\n', &mut buf) {
+                                Ok(0) => break,
+                                Ok(_) => {
+                                    let line = match String::from_utf8(buf.clone()) {
+                                        Ok(s) => s,
+                                        Err(_) => encoding_rs::GBK.decode(&buf).0.into_owned(),
+                                    };
+                                    let _ = w2.emit("install-log", line.trim_end().to_string());
+                                }
+                                Err(_) => break,
                             }
                         }
-                    });
-                    if let Some(o) = out {
-                        for line in BufReader::new(o).lines().map_while(Result::ok) { emit(line); }
                     }
-                    let _ = t.join();
                     match child.wait() {
                         Ok(st) if st.success() => {
                             emit("✓ Docker 安装完成。当前用户已加入 docker 组——注销重登后生效；点「重新检测」。".into());
@@ -295,19 +325,17 @@ fn run_install(app: AppHandle, dir: String, source: String, with_image: bool) ->
 
         #[cfg(target_os = "windows")]
         let mut cmd = {
+            // 教训：不要用 "& script *>&1 | Tee-Object" 的 -Command 包装——PowerShell 管道在
+            // 输出重定向到非 TTY 时按批缓冲，用户看到的就是「第一行后死寂」。
+            // 直接 -File 跑：Write-Host/信息流即时进管道；脚本自身 Start-Transcript 已落盘日志。
             let script = res_dir.join("install.ps1");
-            let log = std::env::temp_dir().join("hengshu-install-wrapper.log");
-            let _ = std::fs::remove_file(&log);
-            let img = if with_image { " -WithImage" } else { "" };
-            let args = format!(
-                "$env:HS_SOURCE='{source}'; $env:HS_DIR='{dir}'; \
-                 & '{script}' -Dir '{dir}'{img} *>&1 | Tee-Object -FilePath '{log}'",
-                script = script.display(),
-                log = log.display(),
-            );
             let mut c = Command::new("powershell");
-            c.args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", &args])
+            c.args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"])
+             .arg(&script)
+             .env("HS_SOURCE", &source)
+             .env("HS_DIR", &dir)
              .stdout(Stdio::piped()).stderr(Stdio::piped());
+            if with_image { c.env("HS_WITH_IMAGE_SERVER", "1"); }
             c
         };
         #[cfg(not(target_os = "windows"))]
@@ -329,22 +357,25 @@ fn run_install(app: AppHandle, dir: String, source: String, with_image: bool) ->
 
         match cmd.spawn() {
             Ok(mut child) => {
-                let out = child.stdout.take();
-                let err = child.stderr.take();
-                let w2 = win.clone();
-                let t = std::thread::spawn(move || {
-                    if let Some(e) = err {
-                        for line in BufReader::new(e).lines().map_while(Result::ok) {
-                            let _ = w2.emit("install-log", line);
+                if let Some(e) = child.stderr.take() { stream_lines(e, win.clone()); }
+                if let Some(o) = child.stdout.take() {
+                    let w2 = win.clone();
+                    let mut br = BufReader::new(o);
+                    loop {
+                        let mut buf = Vec::new();
+                        match br.read_until(b'\n', &mut buf) {
+                            Ok(0) => break,
+                            Ok(_) => {
+                                let line = match String::from_utf8(buf.clone()) {
+                                    Ok(s) => s,
+                                    Err(_) => encoding_rs::GBK.decode(&buf).0.into_owned(),
+                                };
+                                let _ = w2.emit("install-log", line.trim_end().to_string());
+                            }
+                            Err(_) => break,
                         }
                     }
-                });
-                if let Some(o) = out {
-                    for line in BufReader::new(o).lines().map_while(Result::ok) {
-                        emit(line);
-                    }
                 }
-                let _ = t.join();
                 match child.wait() {
                     Ok(st) => {
                         let code = st.code().unwrap_or(-1);
