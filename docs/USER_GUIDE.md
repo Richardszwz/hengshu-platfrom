@@ -77,16 +77,39 @@
 
 ### 2.0 一键安装（推荐）
 
+#### 2.0.0 桌面 APP（图形化安装，推荐给普通用户）
+
+下载对应平台安装包（**仅约 8MB**，平台镜像在安装过程中按需拉取）：
+
+| 平台 | 安装包 | 安装方式 |
+|---|---|---|
+| Windows 10/11 x64 | `衡枢HENGSHU_1.3.0_x64-setup.exe` | 双击 → 下一步到底 |
+| Linux x86_64（Debian/Ubuntu） | `hengshu-desktop_1.3.0_amd64.deb` | `sudo apt install ./hengshu-desktop_1.3.0_amd64.deb` |
+| Linux aarch64（DGX Spark 等） | `hengshu-desktop_1.3.0_arm64.deb` / `.AppImage` | deb 同上；AppImage `chmod +x` 后直接运行 |
+
+安装后桌面出现「衡枢 HENGSHU」图标。打开后：
+
+1. **环境检测**：自动检测 Docker（Windows 需先装好 Docker Desktop 并启动）；
+2. **安装配置**：安装目录、下载源（国内选 Gitee，约 2MB/s）、是否附带图像服务镜像（13GB，可后补）；
+3. **安装执行**：日志全程滚动可视，失败可一键重试（幂等，已下好的包不会重下）；
+4. **完成**：一键打开控制台（内嵌浏览器）。
+
+此后日常双击桌面图标即启动器：显示四服务运行状态、一键启停、一键进控制台。
+
+> 自行构建安装包：Windows 在仓库根 `cd desktop && npm run tauri build`；Linux 在目标架构机器上 `bash desktop/build-linux.sh`（自动装依赖，产出 deb+AppImage）。
+
+#### 2.0.1 命令行一键脚本（服务器/极客）
+
 **Linux**（x86_64 / aarch64 自动探测）：
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/Richardszwz/hengshu-platfrom/main/scripts/install.sh | bash
+```
 
 **国内网络推荐走 Gitee 镜像**（实测 ~2MB/s vs GitHub ~50KB/s）：
 
 ```bash
 curl -fsSL https://gitee.com/xbohan/hengshu-platfrom/raw/main/scripts/install.sh | HS_SOURCE=gitee bash
-```
 ```
 
 **Windows**（PowerShell，需 Docker Desktop）：
@@ -108,7 +131,7 @@ irm https://raw.githubusercontent.com/Richardszwz/hengshu-platfrom/main/scripts/
 
 **气隙/无外网环境**：把 `dist/` 整个目录拷到目标机，跳过下载步骤手动执行 §2.1 的 docker load + run。
 
-### 2.0.1 部署前置条件检查清单
+### 2.0.2 部署前置条件检查清单
 
 逐项确认，全部打勾再开始：
 
