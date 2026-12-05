@@ -127,13 +127,29 @@ $other = if ($arch -eq "x86_64") { "aarch64" } else { "x86_64" }
 Get-Tar "agent-$other.tar"   # 另一架构 agent 入镜像库（推异构节点用）
 
 if ($WithImage) {
+    # image-server 超 GitHub 单资产 2GB 上限 → 分卷发布；Gitee 附件限 100MB 放不下分卷。
+    # gitee 源时：清单里没有分卷条目，且直连 GitHub 常被掐——自动走 gh-proxy.com 镜像前缀。
+    $ImgBase = $BaseUrl
+    if ($Source -eq "gitee") {
+        $ImgBase = "https://gh-proxy.com/https://github.com/$GhRepo/releases/download/$Version"
+        Warn "图像服务镜像仅发布在 GitHub（Gitee 附件限 100MB）——该部分自动走 gh-proxy.com 镜像"
+    }
     foreach ($a in @("x86_64","aarch64")) {
         $t = "image-server-$a.tar"
-        # 分卷判定：manifest 里找 part 条目（token/公开都走本地清单，不再打 API）
+        # 分卷判定：优先本地 manifest（GitHub 源清单含 part 条目）
         $parts = @($ManifestMap.Keys | Where-Object { $_ -like "$t.part-*" } | Sort-Object)
+        if ($parts.Count -eq 0) {
+            # 清单无分卷（gitee 清单不含）→ 逐个 HEAD 探测 part-aa..ah
+            $probe = @()
+            foreach ($s in @("aa","ab","ac","ad","ae","af","ag","ah")) {
+                curl.exe -fsIL --connect-timeout 15 -o NUL (Mirror-Url "$ImgBase/$t.part-$s") 2>$null
+                if ($LASTEXITCODE -eq 0) { $probe += "$t.part-$s" } else { break }
+            }
+            $parts = $probe
+        }
         if ($parts.Count -gt 0) {
             Log "下载 $t（$($parts.Count) 个分卷）"
-            foreach ($p in $parts) { Get-Tar $p }
+            foreach ($p in $parts) { Get-Tar $p $ImgBase }
             Log "拼装 $t"
             $out = [System.IO.File]::Create((Join-Path "$Dir\dist" $t))
             try { foreach ($s in $parts) { $b = [System.IO.File]::OpenRead((Join-Path "$Dir\dist" $s)); try { $b.CopyTo($out) } finally { $b.Close() } } }
@@ -142,7 +158,7 @@ if ($WithImage) {
                 Remove-Item (Join-Path "$Dir\dist" $t) -Force; Die "$t 拼装后 sha256 不符（已删除，重跑重下）"
             }
             Log "$t 拼装校验通过"
-        } else { Get-Tar $t }
+        } else { Get-Tar $t $ImgBase }
     }
 }
 
