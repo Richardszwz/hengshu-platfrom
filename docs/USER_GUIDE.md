@@ -678,6 +678,10 @@ License 的 `max_nodes` 限制纳管节点数（0=不限）；超限时纳管/�
 3. 节点部署需临时填 SSH 凭证（**仅本次使用，不落库**）
 4. 「部署并接入」→ 平台自动：检测 Ollama（无则安装）→ 拉取模型（数 GB，分钟级，事件流看进度）→ 健康检查 → 写入引擎配置（5 秒热更）
 
+**本机部署的实现（v1.3.0 起为容器化）**：控制台检测宿主已有 Ollama 服务（先探 `127.0.0.1` 再探 LAN IP，有则直接复用）→ 无则自动在宿主 docker 起一个 `hengshu-ollama` 兄弟容器（镜像默认 `docker.m.daocloud.io/ollama/ollama:latest`，可用环境变量 `OLLAMA_IMAGE` 覆盖；模型落 named volume 持久）→ 经 HTTP API 拉模型（事件流每 10% 报进度）→ embedding URL 用宿主 LAN IP（控制台/HSE 容器都能回连）。宿主没挂 docker socket 时退回宿主进程直装（Linux `curl ollama.com/install.sh` / Windows winget）。
+
+> 镜像站拉不动时：设 `OLLAMA_IMAGE=<你网络可用的镜像>`（如换 `docker.1panel.live/ollama/ollama:latest`）重试；或手工 `docker pull` 后重跑——检测到服务已就绪会自动复用。
+
 状态行显示 `● 已接入 http://...`（绿）即语义路由可用。
 
 **已有可用端点**（客户自建的 OpenAI 兼容 embedding 服务）→ 直接填 URL 点「接入」。

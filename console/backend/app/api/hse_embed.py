@@ -147,8 +147,103 @@ async def _local_run(cmd: str, timeout: float = 600.0) -> tuple[int, str]:
     return proc.returncode or 0, out.decode(errors="replace")
 
 
-async def _deploy_local(r, req: DeployIn) -> str:
-    win = sys.platform.startswith("win")
+async def _tags_ok(url: str, timeout: float = 3.0) -> bool:
+    """ollama 服务是否在响应（不看模型列表）。"""
+    try:
+        async with httpx.AsyncClient(timeout=timeout, trust_env=False) as c:
+            return (await c.get(f"{url}/api/tags")).status_code == 200
+    except Exception:
+        return False
+
+
+def _lan_ip() -> str:
+    """宿主 LAN IP：console/HSE 容器经它回连宿主发布的端口。env 优先，REDIS_* 解析兜底。"""
+    import os
+    import re
+    v = os.environ.get("LAN_IP", "")
+    if v:
+        return v
+    m = re.search(r"redis://([^:/]+)",
+                  os.environ.get("REDIS_ADVERTISE", "") or os.environ.get("REDIS_URL", ""))
+    return m.group(1) if m else "127.0.0.1"
+
+
+async def _deploy_local_docker(r, req: DeployIn) -> str:
+    """容器化部署：ollama 作为宿主兄弟容器（console 挂载了 docker.sock）。
+
+    要点：URL 用宿主 LAN IP（容器间经宿主发布端口互访）；模型经 HTTP API 拉取
+    （流式进度进事件流），数据落 named volume hengshu-ollama 持久。
+    """
+    import os
+    image = os.environ.get("OLLAMA_IMAGE", "docker.m.daocloud.io/ollama/ollama:latest")
+    name = "hengshu-ollama"
+    url_loop = f"http://127.0.0.1:{req.port}"
+    url = f"http://{_lan_ip()}:{req.port}"
+    # 已有 ollama 服务直接复用：先探环回（dev 宿主进程），再探 LAN IP（生产既有服务）
+    if await _tags_ok(url_loop):
+        await _event(r, "OK", f"embed ▸ 检测到 ollama 服务已在运行：{url_loop}（复用）")
+        url = url_loop
+    elif await _tags_ok(url):
+        await _event(r, "OK", f"embed ▸ 检测到 ollama 服务已在运行：{url}（复用）")
+    else:
+        rc, out = await _local_run(f"docker inspect -f '{{{{.State.Running}}}}' {name}", 15)
+        if rc == 0 and out.strip() == "true":
+            await _event(r, "INFO", "embed ▸ ollama 容器在运行但服务未就绪，等待…")
+        else:
+            await _local_run(f"docker rm -f {name}", 15)
+            # 显式 pull 带重试（镜像站偶发 EOF；docker run 不自重试）
+            await _event(r, "INFO", f"embed ▸ 本机无 ollama，拉取镜像 {image}…")
+            pulled = False
+            for attempt in range(1, 4):
+                rc, out = await _local_run(f"docker pull {image}", 1800)
+                if rc == 0:
+                    pulled = True
+                    break
+                await _event(r, "WARN", f"embed ▸ 镜像拉取第 {attempt} 次失败，重试…（{out[-100:]}）")
+            if not pulled:
+                raise RuntimeError(
+                    f"ollama 镜像拉取失败（{out[-150:]}）——可设 OLLAMA_IMAGE=<可用镜像> 后重试")
+            rc, out = await _local_run(
+                f"docker run -d --name {name} --restart unless-stopped "
+                f"-p {req.port}:11434 -v hengshu-ollama:/root/.ollama {image}", 60)
+            if rc != 0:
+                raise RuntimeError(f"ollama 容器启动失败：{out[-200:]}")
+        for _ in range(60):
+            if await _tags_ok(url):
+                break
+            await asyncio.sleep(2)
+        if not await _tags_ok(url):
+            raise RuntimeError("ollama 服务 120s 未就绪（docker logs hengshu-ollama 看原因）")
+        await _event(r, "OK", f"embed ▸ ollama 容器就绪：{url}")
+    # 拉模型（HTTP API 流式进度；数据落在容器 named volume）
+    await _event(r, "INFO", f"embed ▸ 拉取模型 {req.model}（数 GB，需数分钟）…")
+    async with httpx.AsyncClient(timeout=httpx.Timeout(7200.0, connect=30.0),
+                                 trust_env=False) as c:
+        async with c.stream("POST", f"{url}/api/pull",
+                            json={"name": req.model, "stream": True}) as resp:
+            if resp.status_code != 200:
+                raise RuntimeError(f"ollama pull 失败：HTTP {resp.status_code}")
+            last = -10
+            async for line in resp.aiter_lines():
+                if not line.strip():
+                    continue
+                try:
+                    d = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                if d.get("error"):
+                    raise RuntimeError(f"ollama pull 失败：{str(d['error'])[:150]}")
+                total, done = d.get("total") or 0, d.get("completed") or 0
+                if total and done:
+                    pct = int(done * 100 / total)
+                    if pct >= last + 10:
+                        last = pct
+                        await _event(r, "INFO", f"embed ▸ {req.model} {pct}%")
+    return url
+
+
+async def _deploy_local_host(r, req: DeployIn, win: bool) -> str:
+    """宿主进程直装（dev 机 / 无 docker.sock 场景兜底）。"""
     if win and req.port != 11434:
         raise RuntimeError("本机(Windows)部署仅支持默认端口 11434"
                            "（自定义端口请部署到集群节点）")
@@ -171,20 +266,24 @@ async def _deploy_local(r, req: DeployIn) -> str:
     else:
         await _event(r, "OK", f"embed ▸ 本机 ollama 已就绪: {out.strip().splitlines()[-1][:80]}")
     url = f"http://127.0.0.1:{req.port}"
-    # 等服务就绪
     for _ in range(30):
-        await _probe(url, "__none__", timeout=2)
-        try:
-            async with httpx.AsyncClient(timeout=2, trust_env=False) as c:
-                await c.get(f"{url}/api/tags")
+        if await _tags_ok(url, timeout=2):
             break
-        except Exception:
-            await asyncio.sleep(1)
+        await asyncio.sleep(1)
     await _event(r, "INFO", f"embed ▸ 拉取模型 {req.model}（数 GB，需数分钟）…")
-    rc, out = await _local_run(f'ollama pull {req.model}', timeout=1800)
+    rc, out = await _local_run(f"ollama pull {req.model}", timeout=1800)
     if rc != 0:
         raise RuntimeError(f"ollama pull 失败：{out[-200:]}")
     return url
+
+
+async def _deploy_local(r, req: DeployIn) -> str:
+    win = sys.platform.startswith("win")
+    # 容器优先：console 挂了宿主 docker.sock 就能以兄弟容器方式部署 ollama
+    rc, _ = await _local_run("docker version --format '{{.Server.Version}}'", 20)
+    if rc == 0:
+        return await _deploy_local_docker(r, req)
+    return await _deploy_local_host(r, req, win)
 
 
 # ---------- API ----------

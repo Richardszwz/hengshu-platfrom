@@ -205,7 +205,9 @@ docker run -d --name hengshu-console --restart unless-stopped -p 8080:8080 `
   -e "REDIS_URL=redis://${LanIp}:6379/0" -e "REDIS_ADVERTISE=redis://${LanIp}:6379/0" `
   -e "ADMIN_PASSWORD_HASH=$Hash" -e "SECRET_KEY=$SecretKey" -e "HENGSHU_CRED_KEY=$CredKey" `
   -e "INSTALL_TAR_DIR=/dist" -e "DATA_DIR=/data" -e "TERM_RECORD_DIR=/data/recordings" `
+  -e "LAN_IP=$LanIp" `
   -v "$DDir/data/console:/data" -v "$DDir/dist:/dist" `
+  -v "//var/run/docker.sock:/var/run/docker.sock" `
   hengshu/console:latest | Out-Null
 
 Log "启动 router :9000"

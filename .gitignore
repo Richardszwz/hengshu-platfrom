@@ -39,3 +39,4 @@ scripts/dev_keys/
 
 # 桥接图片暂存（点开头目录）
 **/.data/
+console/bin/

@@ -9,6 +9,25 @@ mkdir -p dist
 ONLY=""
 [ "${1:-}" = "--only" ] && ONLY="${2:-}"
 
+# console 镜像需要 docker CLI 静态二进制（语义引擎 ollama 兄弟容器用）——缺则自动拉
+# 源：aliyun docker-ce 静态包（直连最稳）；arm64 也可用 ubuntu pool 的 deb
+fetch_docker_cli() {
+  local tag="$1" arch="$2"   # tag=amd64|arm64  arch=x86_64|aarch64
+  local dst="console/bin/docker-$tag"
+  [ -s "$dst" ] && return 0
+  echo "==> 预置 docker CLI（$tag）"
+  mkdir -p console/bin
+  local tmp; tmp=$(mktemp -d)
+  curl -fSL --retry 3 --max-time 600 -o "$tmp/cli.tgz" \
+    "https://mirrors.aliyun.com/docker-ce/linux/static/stable/$arch/docker-27.5.1.tgz"
+  tar -xzf "$tmp/cli.tgz" -C "$tmp" docker/docker
+  mv "$tmp/docker/docker" "$dst"
+  chmod +x "$dst"
+  rm -rf "$tmp"
+}
+fetch_docker_cli amd64 x86_64
+fetch_docker_cli arm64 aarch64
+
 # 组件:构建上下文（hse/console 需要仓库根带 libs/（hslicense 授权库）；image-server 带 extras/；其余 context=自身目录）
 declare -A CTX=( [agent]=agent [router]=router [console]=. [hse]=. [image-server]=. )
 declare -A DFILE=( [agent]=agent/Dockerfile [router]=router/Dockerfile [console]=console/Dockerfile [hse]=hse/Dockerfile [image-server]=extras/image_server/Dockerfile )

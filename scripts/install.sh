@@ -283,7 +283,9 @@ $DOCKER run -d --name hengshu-console --restart unless-stopped -p 8080:8080 \
   -e SECRET_KEY="$SECRET_KEY" \
   -e HENGSHU_CRED_KEY="$CRED_KEY" \
   -e INSTALL_TAR_DIR=/dist -e DATA_DIR=/data -e TERM_RECORD_DIR=/data/recordings \
+  -e LAN_IP="$LAN_IP" \
   -v "$DIR/data/console:/data" -v "$DIR/dist:/dist" \
+  -v /var/run/docker.sock:/var/run/docker.sock \
   hengshu/console:latest </dev/null >/dev/null
 
 log "    router :9000"

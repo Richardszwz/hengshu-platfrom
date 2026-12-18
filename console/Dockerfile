@@ -14,6 +14,10 @@ WORKDIR /opt/hengshu/console/backend
 COPY console/backend/requirements.txt .
 ARG PIP_INDEX=https://mirrors.aliyun.com/pypi/simple/
 RUN pip install --no-cache-dir -i ${PIP_INDEX} -r requirements.txt
+# docker CLI 静态二进制（管理宿主 docker：语义引擎 ollama 以兄弟容器部署，socket 由安装器挂载）
+# 二进制由 build-all-tars.sh 预置到 console/bin/（构建宿主网络比 buildx VM 稳得多）
+ARG TARGETARCH
+COPY console/bin/docker-${TARGETARCH} /usr/local/bin/docker
 COPY console/backend/app ./app
 COPY libs /opt/hengshu/libs
 COPY --from=frontend /fe/dist /opt/hengshu/console/static
