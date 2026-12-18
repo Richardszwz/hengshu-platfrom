@@ -1,5 +1,9 @@
 // 衡枢 HENGSHU 桌面端：安装向导 + 启动器
 // 职责：环境检测（docker）→ 执行一键安装脚本（输出流式推前端）→ 服务管理 → 打开控制台
+// release 必须是 GUI 子系统——否则 Windows 会额外分配一个「衡枢HENGSHU」控制台窗口，
+// 用户关掉它就连带杀掉程序
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 use serde::Serialize;
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Read};
