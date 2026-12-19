@@ -37,7 +37,12 @@ body {
 .titlebar .win-btns button:hover { background: var(--border); color: var(--fg); }
 
 /* 主区 */
-.main { flex: 1; overflow: auto; padding: 24px 28px; }
+.main { flex: 1; overflow: auto; padding: 24px 28px; display: flex; flex-direction: column; }
+.main > .steps { flex: none; }
+
+/* 拉满页：安装执行步卡片+日志终端吃满剩余高度 */
+.card.fill { flex: 1; display: flex; flex-direction: column; min-height: 0; }
+.card.fill .term { flex: 1; min-height: 260px; height: auto; }
 
 /* 步骤条 */
 .steps { display: flex; gap: 4px; margin-bottom: 24px; }

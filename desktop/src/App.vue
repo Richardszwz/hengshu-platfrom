@@ -215,7 +215,7 @@ function relog() { mode.value = 'wizard'; step.value = 0; refreshDocker() }
       </div>
 
       <!-- ③ 安装执行 -->
-      <div class="card" v-if="step === 2">
+      <div class="card fill" v-if="step === 2">
         <h3>{{ installing ? '安装进行中…' : (installFailed ? '安装未成功' : '安装执行') }}</h3>
         <div class="term"><div v-for="(l, i) in logs" :key="i" :class="{err: l.includes('[×]'), ok: l.includes('安装完成')}">{{ l }}</div></div>
         <div class="actions" v-if="!installing">
