@@ -103,6 +103,7 @@ input[type=checkbox] { accent-color: var(--accent); width: 15px; height: 15px; }
 
 /* 启动器（已安装模式） */
 .hero { text-align: center; padding: 40px 0 20px; }
+.hero-logo { height: 56px; width: auto; border-radius: 8px; background: #fff; padding: 6px 10px; margin-bottom: 14px; }
 .hero .ver { color: var(--muted); font-size: 12px; letter-spacing: 3px; margin-top: 6px; }
 .hero h1 { font-size: 30px; letter-spacing: 6px; font-weight: 600; }
 .hero h1 em { color: var(--accent); font-style: normal; }

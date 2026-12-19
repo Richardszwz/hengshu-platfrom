@@ -129,8 +129,9 @@ function relog() { mode.value = 'wizard'; step.value = 0; refreshDocker() }
     <!-- 启动器：平台已运行 -->
     <template v-if="mode === 'launcher'">
       <div class="hero">
+        <img src="./assets/logo.png" class="hero-logo" alt="博菡衡枢" />
         <h1>衡枢 <em>HENGSHU</em></h1>
-        <div class="ver">推理负载均衡平台 v{{ platform.version || '1.3.0' }}</div>
+        <div class="ver">推理负载均衡平台 v{{ platform.version || '1.3.0' }} · 博菡信息科技</div>
       </div>
       <div class="card">
         <h3>服务状态（docker 容器）</h3>
