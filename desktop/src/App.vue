@@ -53,10 +53,23 @@ async function boot() {
 
 let unlisten: (() => void) | null = null
 let unlistenDone: (() => void) | null = null
+
+// docker/进度类日志折叠：同一对象的连续进度行（含 % 且首 token 相同）原地更新，
+// 不追加刷屏（「镜像拉取日志铺满页面」的格式化）
+function pushLog(line: string) {
+  const L = logs.value
+  const prev = L[L.length - 1]
+  const tok = (s: string) => s.trim().split(/\s+/, 1)[0]
+  if (prev !== undefined && line.includes('%') && prev.includes('%') && tok(line) === tok(prev)) {
+    L[L.length - 1] = line
+  } else {
+    L.push(line)
+  }
+  if (L.length > 2000) L.splice(0, 500)
+}
 onMounted(async () => {
   unlisten = await listen<string>('install-log', async (e) => {
-    logs.value.push(e.payload)
-    if (logs.value.length > 2000) logs.value.splice(0, 500)
+    pushLog(e.payload)
     await nextTick()
     const el = document.querySelector('.term')
     if (el) el.scrollTop = el.scrollHeight

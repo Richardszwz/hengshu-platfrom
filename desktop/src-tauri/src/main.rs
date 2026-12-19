@@ -11,27 +11,64 @@ use std::process::{Command, Stdio};
 use tauri::{AppHandle, Emitter, Manager};
 
 // 子进程输出逐行转发到前端日志事件。
-// Windows 中文区 PowerShell 输出是 GBK 而非 UTF-8——BufRead::lines() 的 UTF-8 解码
-// 遇到 GBK 字节直接报错，配合 map_while(Result::ok) 会在第一行中文处静默截断（「死寂」根因之一）。
-// 逐字节按行读，UTF-8 失败时回退 GBK 解码。
+// 三坑同修：① Windows 中文区 PowerShell 输出是 GBK——UTF-8 解码失败回退 GBK；
+// ② docker/PS 进度行用 \r 重绘不换行——\r 与 \n 都当行边界（否则整段拉取进度糊成一行刷屏）；
+// ③ ANSI 颜色/重绘转义序列剥掉（终端控制码在 HTML 日志框里是乱码）。
 fn stream_lines<R: Read + Send + 'static>(r: R, win: AppHandle) -> std::thread::JoinHandle<()> {
     std::thread::spawn(move || {
         let mut br = BufReader::new(r);
+        let mut pending: Vec<u8> = Vec::new();
+        let mut chunk = [0u8; 8192];
         loop {
-            let mut buf = Vec::new();
-            match br.read_until(b'\n', &mut buf) {
+            match br.read(&mut chunk) {
                 Ok(0) => break,
-                Ok(_) => {
-                    let line = match String::from_utf8(buf.clone()) {
-                        Ok(s) => s,
-                        Err(_) => encoding_rs::GBK.decode(&buf).0.into_owned(),
-                    };
-                    let _ = win.emit("install-log", line.trim_end().to_string());
+                Ok(n) => {
+                    pending.extend_from_slice(&chunk[..n]);
+                    let mut start = 0;
+                    for i in 0..pending.len() {
+                        if pending[i] == b'\n' || pending[i] == b'\r' {
+                            emit_log_line(&win, &pending[start..i]);
+                            start = i + 1;
+                        }
+                    }
+                    pending.drain(..start);
                 }
                 Err(_) => break,
             }
         }
+        if !pending.is_empty() {
+            emit_log_line(&win, &pending);
+        }
     })
+}
+
+fn emit_log_line(win: &AppHandle, raw: &[u8]) {
+    // 剥 ANSI CSI 序列（ESC [ ... 结尾字母）
+    let mut clean = Vec::with_capacity(raw.len());
+    let mut i = 0;
+    while i < raw.len() {
+        if raw[i] == 0x1b && i + 1 < raw.len() && raw[i + 1] == b'[' {
+            let mut j = i + 2;
+            while j < raw.len() && !(0x40..=0x7e).contains(&raw[j]) {
+                j += 1;
+            }
+            i = j + 1;
+            continue;
+        }
+        clean.push(raw[i]);
+        i += 1;
+    }
+    if clean.iter().all(|b| b.is_ascii_whitespace()) {
+        return;
+    }
+    let line = match String::from_utf8(clean.clone()) {
+        Ok(s) => s,
+        Err(_) => encoding_rs::GBK.decode(&clean).0.into_owned(),
+    };
+    let t = line.trim();
+    if !t.is_empty() {
+        let _ = win.emit("install-log", t.to_string());
+    }
 }
 
 const CONSOLE_HEALTHZ: &str = "http://127.0.0.1:8080/api/healthz";
@@ -210,26 +247,12 @@ fn install_docker(app: AppHandle) -> Result<(), String> {
             c.args(["bash", "-c", script]).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
             match c.spawn() {
                 Ok(mut child) => {
-                    if let Some(e) = child.stderr.take() { stream_lines(e, win.clone()); }
-                    if let Some(o) = child.stdout.take() {
-                        let w2 = win.clone();
-                        let mut br = BufReader::new(o);
-                        loop {
-                            let mut buf = Vec::new();
-                            match br.read_until(b'\n', &mut buf) {
-                                Ok(0) => break,
-                                Ok(_) => {
-                                    let line = match String::from_utf8(buf.clone()) {
-                                        Ok(s) => s,
-                                        Err(_) => encoding_rs::GBK.decode(&buf).0.into_owned(),
-                                    };
-                                    let _ = w2.emit("install-log", line.trim_end().to_string());
-                                }
-                                Err(_) => break,
-                            }
-                        }
-                    }
-                    match child.wait() {
+                    let mut handles = Vec::new();
+                    if let Some(e) = child.stderr.take() { handles.push(stream_lines(e, win.clone())); }
+                    if let Some(o) = child.stdout.take() { handles.push(stream_lines(o, win.clone())); }
+                    let status = child.wait();
+                    for h in handles { let _ = h.join(); }
+                    match status {
                         Ok(st) if st.success() => {
                             emit("✓ Docker 安装完成。当前用户已加入 docker 组——注销重登后生效；点「重新检测」。".into());
                             done(0);
@@ -386,26 +409,12 @@ fn run_install(app: AppHandle, dir: String, source: String, with_image: bool) ->
 
         match cmd.spawn() {
             Ok(mut child) => {
-                if let Some(e) = child.stderr.take() { stream_lines(e, win.clone()); }
-                if let Some(o) = child.stdout.take() {
-                    let w2 = win.clone();
-                    let mut br = BufReader::new(o);
-                    loop {
-                        let mut buf = Vec::new();
-                        match br.read_until(b'\n', &mut buf) {
-                            Ok(0) => break,
-                            Ok(_) => {
-                                let line = match String::from_utf8(buf.clone()) {
-                                    Ok(s) => s,
-                                    Err(_) => encoding_rs::GBK.decode(&buf).0.into_owned(),
-                                };
-                                let _ = w2.emit("install-log", line.trim_end().to_string());
-                            }
-                            Err(_) => break,
-                        }
-                    }
-                }
-                match child.wait() {
+                let mut handles = Vec::new();
+                if let Some(e) = child.stderr.take() { handles.push(stream_lines(e, win.clone())); }
+                if let Some(o) = child.stdout.take() { handles.push(stream_lines(o, win.clone())); }
+                let status = child.wait();
+                for h in handles { let _ = h.join(); }
+                match status {
                     Ok(st) => {
                         let code = st.code().unwrap_or(-1);
                         emit(if code == 0 { "[✓] 安装脚本执行完成".into() }
