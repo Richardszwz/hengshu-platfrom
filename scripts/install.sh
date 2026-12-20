@@ -201,8 +201,11 @@ if [ "$WITH_IMAGE" = 1 ] || [ "$IMG_ONLY" = 1 ]; then
   # Gitee 附件限 100MB 放不下分卷——gitee 源时这部分回落 GitHub 通道
   IMG_BASE="$BASE_URL"
   if [ "$SOURCE" = "gitee" ]; then
-    warn "image-server 仅发布在 GitHub Release（Gitee 附件限 100MB）——该部分改走 GitHub（必要时配 HS_MIRROR）"
-    IMG_BASE="https://github.com/${GH_REPO}/releases/download/${VERSION}"
+    # Gitee 附件限 100MB 放不下分卷——image-server 只在 GitHub；gitee 源时自动走
+    # gh-proxy.com 镜像前缀（直连 GitHub 在国内常被掐；HS_MIRROR 显式设置时优先）
+    warn "image-server 仅发布在 GitHub（Gitee 附件限 100MB）——该部分自动走 gh-proxy.com 镜像"
+    IMG_BASE="https://gh-proxy.com/https://github.com/${GH_REPO}/releases/download/${VERSION}"
+    [ -n "$MIRROR" ] && IMG_BASE="$BASE_URL"
   fi
   for a in x86_64 aarch64; do
     t="image-server-$a.tar"
